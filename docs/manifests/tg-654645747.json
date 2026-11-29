@@ -10,7 +10,7 @@
     "hemisphere"
   ],
   "created_at": "2026-11-29T02:51:25.351963+00:00",
-  "stage": "packaged",
+  "stage": "published",
   "failed": {},
   "succeeded": [
     "plain",
@@ -20,5 +20,7 @@
     "hemisphere"
   ],
   "shortfall": 0,
-  "pronunciation_source": "eSpeak NG en-gb / en-us (synthetic IPA and WAV)"
+  "pronunciation_source": "eSpeak NG en-gb / en-us (synthetic IPA and WAV)",
+  "release_url": "https://github.com/C0verSnow/LearnWords/releases/tag/learnword-tg-654645747",
+  "published_at": "2026-11-29T02:53:09.456310+00:00"
 }
