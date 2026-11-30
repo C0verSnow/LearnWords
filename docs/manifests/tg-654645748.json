@@ -1,0 +1,24 @@
+{
+  "task_id": "tg-654645748",
+  "requested": 5,
+  "mode": "next",
+  "selected": [
+    "equator",
+    "arctic",
+    "antarctic",
+    "pole",
+    "polar"
+  ],
+  "created_at": "2026-11-30T00:22:24.929278+00:00",
+  "stage": "packaged",
+  "failed": {},
+  "succeeded": [
+    "equator",
+    "arctic",
+    "antarctic",
+    "pole",
+    "polar"
+  ],
+  "shortfall": 0,
+  "pronunciation_source": "eSpeak NG en-gb / en-us (synthetic IPA and WAV)"
+}
