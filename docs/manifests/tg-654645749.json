@@ -10,7 +10,7 @@
     "upgrade"
   ],
   "created_at": "2026-12-01T00:36:57.647100+00:00",
-  "stage": "packaged",
+  "stage": "published",
   "failed": {},
   "succeeded": [
     "axis",
@@ -20,5 +20,7 @@
     "upgrade"
   ],
   "shortfall": 0,
-  "pronunciation_source": "eSpeak NG en-gb / en-us (synthetic IPA and WAV)"
+  "pronunciation_source": "eSpeak NG en-gb / en-us (synthetic IPA and WAV)",
+  "release_url": "https://github.com/C0verSnow/LearnWords/releases/tag/learnword-tg-654645749",
+  "published_at": "2026-12-01T00:41:05.540183+00:00"
 }
