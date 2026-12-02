@@ -1,0 +1,24 @@
+{
+  "task_id": "tg-654645750",
+  "requested": 5,
+  "mode": "next",
+  "selected": [
+    "erode",
+    "mediterranean",
+    "atlantic",
+    "pacific",
+    "ocean"
+  ],
+  "created_at": "2026-12-02T00:49:09.998146+00:00",
+  "stage": "packaged",
+  "failed": {},
+  "succeeded": [
+    "erode",
+    "mediterranean",
+    "atlantic",
+    "pacific",
+    "ocean"
+  ],
+  "shortfall": 0,
+  "pronunciation_source": "eSpeak NG en-gb / en-us (synthetic IPA and WAV)"
+}
