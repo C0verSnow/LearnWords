@@ -1,0 +1,24 @@
+{
+  "task_id": "tg-654645752",
+  "requested": 5,
+  "mode": "next",
+  "selected": [
+    "shore",
+    "tide",
+    "current",
+    "brook",
+    "stream"
+  ],
+  "created_at": "2026-12-03T22:52:12.732536+00:00",
+  "stage": "packaged",
+  "failed": {},
+  "succeeded": [
+    "shore",
+    "tide",
+    "current",
+    "brook",
+    "stream"
+  ],
+  "shortfall": 0,
+  "pronunciation_source": "eSpeak NG en-gb / en-us (synthetic IPA and WAV)"
+}
