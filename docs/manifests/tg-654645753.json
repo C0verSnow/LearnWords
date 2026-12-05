@@ -1,0 +1,24 @@
+{
+  "task_id": "tg-654645753",
+  "requested": 5,
+  "mode": "next",
+  "selected": [
+    "source",
+    "shallow",
+    "superficial",
+    "flat",
+    "smooth"
+  ],
+  "created_at": "2026-12-05T01:05:56.861474+00:00",
+  "stage": "packaged",
+  "failed": {},
+  "succeeded": [
+    "source",
+    "shallow",
+    "superficial",
+    "flat",
+    "smooth"
+  ],
+  "shortfall": 0,
+  "pronunciation_source": "eSpeak NG en-gb / en-us (synthetic IPA and WAV)"
+}
