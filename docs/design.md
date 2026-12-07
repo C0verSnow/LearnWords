@@ -213,3 +213,10 @@ LearnWords 沿用 DrissionPage，在原规则后按顺序检查五组备用候�
 - 任务 `tg-654645744` 的真实运行日志显示：`drought` 第 1 次尝试在约 32.7 秒后报 `RuntimeError`，第 2 次在约 5.5 秒后报 `ElementLostError`，第 3 次在约 137.3 秒后报 `TimeoutError`（`timeout: 120`）；而随后的 `flooding`、`torrent`、`earthquake`、`seismic` 4 个词均在 11–18 秒内成功。 [Actions 日志](https://github.com/C0verSnow/LearnWords/actions/runs/45750175852/job/139675787905) · [任务清单](manifests/tg-654645744.json) · [Release](https://github.com/C0verSnow/LearnWords/releases/tag/learnword-tg-654645744)
 - 根因一（冷启动渲染与等待时间不足）：冷启动打开或刷新豆包页面后未等待 `document.readyState === "complete"` 及前端水合稳定即操作 `new_chat`、输入框或发送按钮，导致节点未就绪（`RuntimeError`）、水合期间节点被替换（`ElementLostError`）或未真正发出消息后干等 120 秒超时（`TimeoutError`）。现将 `timeout` 延长至 180 秒，新增 `page_timeout: 30` 与 `render_settle: 1.0`，在打开、刷新及新建对话后等待页面就绪与渲染稳定，等待发送按钮可见且非 `aria-disabled` 再点击，并对 `ElementLostError` 做局部重定位重试。
 - 根因二（日志与 TG 汇报看起来“账目不一致”）：核对 `docs/manifests/tg-654645744.json`、`docs/explanations/`（仅有 4 个成功词的 JSON）和 Release（APKG 实际 4 张卡）可知，**TG 播报“请求 5、已制卡 4、失败 1”与后台实际制卡数完全一致**；造成误解的原因是 `src/main.py` 在重试循环结束后无论成败都无条件打印 `已处理 1/5：drought`。现改为成功时打印 `已制卡 ...`，失败用尽重试时打印 `已跳过 ...（失败：...）` 并附带当前成功/失败累计计数，使 Actions 日志与 TG 通知完全一致。
+
+## Issue #17 词根词源、同根家族与记忆小梗规则
+
+- 在保留原有 6 个必填解释字段（`Intuition`、`Meaning`、`Usage`、`Examples`、`Comparison`、`MemoryTip`）及 eSpeak NG 英美音标与发音的基础上，追加 2 个可选字段 `Etymology`（词根与词源）和 `WordFamily`（同根家族）。
+- 提示词明确要求全程使用大白话、避免学术黑话，将 `MemoryTip` 升级为接地气的记忆小梗；同时明确 `Etymology` 和 `WordFamily` 按词条实际情况填写，对没有清晰词根或同根词的词条允许留空 `""`，绝不硬编，也不让豆包返回音标或音频。
+- `parse_content` 对原有 6 个字段保持非空字符串校验，对 2 个可选字段允许缺省、`None` 或空字符串并统一归一化为 `""`（仅在传入非字符串类型时报错），从而完全兼容仓库内既有 `docs/explanations/*.json` 旧缓存。
+- `src/anki.py` 将模型升级为 `LearnWord v2`（`MODEL_ID = 1794210803`，GUID 命名空间 `LearnWord-v2`，牌组仍沿用 `DECK_ID = 1794210802` 的 `LearnWord`），避免导入 Anki 时与旧 11 字段 `LearnWord v1` 模型字段数冲突。`templates/back.html` 使用 Anki 原生 Mustache 条件区块 `{{#Etymology}}...{{/Etymology}}` 和 `{{#WordFamily}}...{{/WordFamily}}`，有内容才展示对应小节。不引入新依赖。

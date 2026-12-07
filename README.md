@@ -112,7 +112,7 @@ output/<task>/                APKG、ZIP、音频和清单，不进 Git
 
 使用独立的 [eSpeak NG](https://github.com/espeak-ng/espeak-ng) 引擎生成 `en-gb`、`en-us` IPA 和 WAV。采用合成发音，避免转发来源和再分发许可不明确的词典录音；这是 TTS 音标和发音，不能宣称是真人词典数据，多音词仍应人工核对。来源写入任务清单和 ZIP 说明。
 
-卡片包含 Word、IPA_UK、IPA_US、Audio_UK、Audio_US、Intuition、Meaning、Usage、Examples、Comparison、MemoryTip。媒体通过 Anki 原生 `[sound:文件名]` 引用并随 APKG 打包；正面包含两种口音，是否自动播放取决于客户端设置，不注入 JavaScript 播放器。HTML 字段会转义豆包文本。
+卡片使用 `LearnWord v2` 模型，包含 Word、IPA_UK、IPA_US、Audio_UK、Audio_US、Intuition、Meaning、Usage、Examples、Comparison、MemoryTip，以及两个可选字段 Etymology（词根与词源）和 WordFamily（同根家族）。豆包提示词要求全程用大白话讲解（不用学术黑话）、补充记忆小梗，并按词条实际情况填写词根词源和同根家族；没有明确词根或同根词时留空不硬编，Anki 背面使用条件区块仅在有内容时展示，同时兼容已有的 6 字段旧缓存 JSON。媒体通过 Anki 原生 `[sound:文件名]` 引用并随 APKG 打包；正面包含两种口音，是否自动播放取决于客户端设置，不注入 JavaScript 播放器。HTML 字段会转义豆包文本。
 
 ## 验证
 
