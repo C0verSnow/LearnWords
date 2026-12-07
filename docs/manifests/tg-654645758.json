@@ -1,0 +1,24 @@
+{
+  "task_id": "tg-654645758",
+  "requested": 5,
+  "mode": "next",
+  "selected": [
+    "parallel",
+    "narrow",
+    "oceania",
+    "mainland",
+    "peninsula"
+  ],
+  "created_at": "2026-12-07T10:37:15.520129+00:00",
+  "stage": "packaged",
+  "failed": {},
+  "succeeded": [
+    "parallel",
+    "narrow",
+    "oceania",
+    "mainland",
+    "peninsula"
+  ],
+  "shortfall": 0,
+  "pronunciation_source": "eSpeak NG en-gb / en-us (synthetic IPA and WAV)"
+}
