@@ -6,14 +6,14 @@ import genanki
 from src.config import ROOT
 from src.content import FIELDS
 
-MODEL_ID = 1794210801
+MODEL_ID = 1794210803
 DECK_ID = 1794210802
 NOTE_FIELDS = ("Word", "IPA_UK", "IPA_US", "Audio_UK", "Audio_US", *FIELDS)
 
 
 def build_package(cards, path):
     templates = ROOT / "templates"
-    model = genanki.Model(MODEL_ID, "LearnWord v1",
+    model = genanki.Model(MODEL_ID, "LearnWord v2",
                           fields=[{"name": key} for key in NOTE_FIELDS],
                           templates=[{"name": "Word", "qfmt": (templates / "front.html").read_text(),
                                       "afmt": (templates / "back.html").read_text()}],
@@ -29,7 +29,7 @@ def build_package(cards, path):
             else:
                 fields.append(html.escape(card[key]).replace("\n", "<br>"))
         deck.add_note(genanki.Note(model=model, fields=fields,
-                                  guid=genanki.guid_for("LearnWord-v1", card["Word"])))
+                                  guid=genanki.guid_for("LearnWord-v2", card["Word"])))
     package = genanki.Package(deck)
     package.media_files = media
     package.write_to_file(str(path))

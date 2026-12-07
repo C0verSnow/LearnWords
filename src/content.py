@@ -1,16 +1,26 @@
 import json
 import re
 
-FIELDS = ("Intuition", "Meaning", "Usage", "Examples", "Comparison", "MemoryTip")
+REQUIRED_FIELDS = ("Intuition", "Meaning", "Usage", "Examples", "Comparison", "MemoryTip")
+OPTIONAL_FIELDS = ("Etymology", "WordFamily")
+FIELDS = (*REQUIRED_FIELDS, *OPTIONAL_FIELDS)
 
 
 def prompt(word):
     return (
         f"请为英语单词 {word} 制作学习内容。只返回一个 JSON 对象，不要 Markdown。"
-        f"Word 必须为 {word}，其他键为 {', '.join(FIELDS)}，所有值为非空字符串。"
-        "Intuition：用大白话解释母语者的直觉；Meaning：核心含义；Usage：常见场景；"
-        "Examples：至少两条例句，每条含英文和中文翻译；Comparison：易混词对比；"
-        "MemoryTip：一句简短提示。使用中文讲解，不编造词源，不返回音标或音频。"
+        f"Word 必须为 {word}，其他键为 {', '.join(FIELDS)}。"
+        f"其中 {', '.join(REQUIRED_FIELDS)} 必须为非空字符串；"
+        f"{', '.join(OPTIONAL_FIELDS)} 为字符串，按词条实际情况填写，没有明确词根、词源或同根词时填空字符串 \"\"，绝不硬编。"
+        "全程用中文大白话讲解，不要学术黑话，不返回音标或音频。"
+        "Meaning：核心意思，简明直白；"
+        "Intuition：用大白话讲清母语者听到这个词时的第一感觉和画面；"
+        "Etymology：找出它的词根、词缀或词源故事，用大白话讲透怎么拼出这个意思；如果本身没有清晰可拆的词根/词源（例如基础原生词、专有名词或短语）就留空 \"\"；"
+        "WordFamily：同根家族，列出 2–4 个常用同根词并附简短中文意思，帮助串记；没有明确同根词就留空 \"\"；"
+        "Usage：常见使用场景和搭配；"
+        "Examples：至少两条例句，每条含英文和中文翻译；"
+        "Comparison：易混词对比；"
+        "MemoryTip：一个接地气、好记的记忆小梗（谐音、画面、联想或顺口溜皆可）。"
     )
 
 
@@ -22,6 +32,15 @@ def parse_content(text, word):
         raise ValueError("豆包回答不是完整 JSON") from None
     if not isinstance(data, dict) or data.get("Word") != word:
         raise ValueError("豆包回答的单词不匹配")
-    if any(not isinstance(data.get(key), str) or not data[key].strip() for key in FIELDS):
+    if any(not isinstance(data.get(key), str) or not data[key].strip() for key in REQUIRED_FIELDS):
         raise ValueError("豆包回答缺少完整的解释字段")
-    return {key: data[key].strip() for key in ("Word", *FIELDS)}
+    parsed = {"Word": word, **{key: data[key].strip() for key in REQUIRED_FIELDS}}
+    for key in OPTIONAL_FIELDS:
+        value = data.get(key)
+        if value is None:
+            parsed[key] = ""
+        elif isinstance(value, str):
+            parsed[key] = value.strip()
+        else:
+            raise ValueError(f"豆包回答的 {key} 字段必须是字符串")
+    return parsed
