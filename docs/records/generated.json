@@ -528,5 +528,30 @@
     "task_id": "tg-654645758",
     "release_url": "https://github.com/C0verSnow/LearnWords/releases/tag/learnword-tg-654645758",
     "generated_at": "2026-12-07T10:40:33.622988+00:00"
+  },
+  "climate": {
+    "task_id": "tg-654645759",
+    "release_url": "https://github.com/C0verSnow/LearnWords/releases/tag/learnword-tg-654645759",
+    "generated_at": "2026-12-08T00:12:43.204613+00:00"
+  },
+  "weather": {
+    "task_id": "tg-654645759",
+    "release_url": "https://github.com/C0verSnow/LearnWords/releases/tag/learnword-tg-654645759",
+    "generated_at": "2026-12-08T00:12:43.204613+00:00"
+  },
+  "meteorology": {
+    "task_id": "tg-654645759",
+    "release_url": "https://github.com/C0verSnow/LearnWords/releases/tag/learnword-tg-654645759",
+    "generated_at": "2026-12-08T00:12:43.204613+00:00"
+  },
+  "mild": {
+    "task_id": "tg-654645759",
+    "release_url": "https://github.com/C0verSnow/LearnWords/releases/tag/learnword-tg-654645759",
+    "generated_at": "2026-12-08T00:12:43.204613+00:00"
+  },
+  "heating": {
+    "task_id": "tg-654645759",
+    "release_url": "https://github.com/C0verSnow/LearnWords/releases/tag/learnword-tg-654645759",
+    "generated_at": "2026-12-08T00:12:43.204613+00:00"
   }
 }

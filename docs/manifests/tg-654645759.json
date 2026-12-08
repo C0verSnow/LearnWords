@@ -10,7 +10,7 @@
     "heating"
   ],
   "created_at": "2026-12-08T00:10:36.907522+00:00",
-  "stage": "packaged",
+  "stage": "published",
   "failed": {},
   "succeeded": [
     "climate",
@@ -20,5 +20,7 @@
     "heating"
   ],
   "shortfall": 0,
-  "pronunciation_source": "eSpeak NG en-gb / en-us (synthetic IPA and WAV)"
+  "pronunciation_source": "eSpeak NG en-gb / en-us (synthetic IPA and WAV)",
+  "release_url": "https://github.com/C0verSnow/LearnWords/releases/tag/learnword-tg-654645759",
+  "published_at": "2026-12-08T00:12:43.204613+00:00"
 }
