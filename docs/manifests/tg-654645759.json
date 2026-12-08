@@ -1,0 +1,24 @@
+{
+  "task_id": "tg-654645759",
+  "requested": 5,
+  "mode": "next",
+  "selected": [
+    "climate",
+    "weather",
+    "meteorology",
+    "mild",
+    "heating"
+  ],
+  "created_at": "2026-12-08T00:10:36.907522+00:00",
+  "stage": "packaged",
+  "failed": {},
+  "succeeded": [
+    "climate",
+    "weather",
+    "meteorology",
+    "mild",
+    "heating"
+  ],
+  "shortfall": 0,
+  "pronunciation_source": "eSpeak NG en-gb / en-us (synthetic IPA and WAV)"
+}
