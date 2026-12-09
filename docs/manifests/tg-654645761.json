@@ -10,7 +10,7 @@
     "arid"
   ],
   "created_at": "2026-12-09T00:55:41.883675+00:00",
-  "stage": "packaged",
+  "stage": "published",
   "failed": {},
   "succeeded": [
     "moderate",
@@ -20,5 +20,7 @@
     "arid"
   ],
   "shortfall": 0,
-  "pronunciation_source": "eSpeak NG en-gb / en-us (synthetic IPA and WAV)"
+  "pronunciation_source": "eSpeak NG en-gb / en-us (synthetic IPA and WAV)",
+  "release_url": "https://github.com/C0verSnow/LearnWords/releases/tag/learnword-tg-654645761",
+  "published_at": "2026-12-09T00:57:29.039077+00:00"
 }
