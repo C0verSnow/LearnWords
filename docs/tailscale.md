@@ -81,13 +81,13 @@ bash scripts/docker-login.sh
 | 找不到出口或未选中 | 确认服务器在线、广播和后台批准均完成，TS_EXIT_NODE 填 Tailscale IPv4 |
 | 没有 tailscale0 | 使用 Linux 内核 TUN，检查工作流 tailscaled-args，不改成 userspace-networking |
 | IP 与服务器不一致 / 地区不是 CN | 停止豆包访问；检查选中出口、上游 OpenClash、DNS 与宽带动态公网地址 |
-| IPv6 不通 | 目标 AAAA 同样进入 TUN 集合，不从 Runner 绕过；大陆服务器无公网 IPv6 时由浏览器回退可达 IPv4。普通流量只使用 Runner 原有 IPv6，原来没有就保持不可达 |
+| IPv6 不通 | 目标 AAAA 同样进入 TUN 集合，不从 Runner 绕过；大陆服务器无公网 IPv6（`TS_EXPECTED_IPV6` 为空）时由 Runner 本地 `lw_v6_reject` 立即返回 `addr-unreachable` 促成毫秒级 IPv4 回退。普通流量只使用 Runner 原有 IPv6，原来没有就保持不可达 |
 | DNS 返回 198.18.x.x | 通常是上游 fake-IP；检查服务器是否仍被 DNS 劫持，不能直接将假地址当真实网站 IP |
 | 出口 CN 但豆包不能用 | 继续检查网页状态、区域限制提示、登录和单次真实查询；IP 地区不是可用性保证 |
 | 解密失败 | 核对密钥及对象名，不重建密钥覆盖已有配置，不自动改读明文对象 |
 | profile 下载 400/404 | 确认已执行显式 migrate，或已完成一次新 Login；不要把旧 gzip 对象直接改名为 .enc |
 | 登录未确认 | 保存私有诊断，核对实际页面；确实失效才重新登录，不连续发短信 |
-| 返回发送失败 / 710022004 | 停止剩余单词和自动重试，检查账号验证与网站提示，不能用重复查询验收 |
+| 返回发送失败 / 710022004 | 若检测到登录失效、页面验证/频控提示、`send_rate_limit` 限流或 `710022004`/`STREAM_ERROR`/`semantic_reasoning`，立即停止剩余单词且不覆盖档案；若无上述风控信号仅单次偶发失败，按当前词重试上限自动重试 |
 | GitHub/Supabase 下载超时 | 这些域名保持 Runner 出口；检查原始 DNS、直连预检与存储状态，收尾仍清理分流规则 |
 
 ## 当前 TUN 分流规则
@@ -100,7 +100,7 @@ bash scripts/docker-login.sh
 | GitHub、Supabase、PyPI、其他地址 | Runner 原始 DNS | Runner 原出口 |
 | Tailscale 自身连接 | 官方 underlay 标记及路由 | Runner 原出口 |
 
-官方 Exit Node 并不原生支持域名规则。`.github/actions/tailscale-doubao` 先记录原网卡、DNS 和公网出口，再连接 Tailnet、安装普通流量查 main 的规则，最后选择已有 Exit Node，避免安装过程短暂切换普通出口；仅在本次 Runner 安装 `dnsmasq-base` 与 `nftables`。dnsmasq 监听回环地址，把目标解析结果写入预建的 IPv4/IPv6 nft 集合。Chrome 管理策略关闭 DoH，确保使用系统 DNS；未设置 HTTP/SOCKS 代理。
+官方 Exit Node 并不原生支持域名规则。`.github/actions/tailscale-doubao` 先记录原网卡、DNS、`/etc/resolv.conf` 链接与公网出口，再连接 Tailnet、安装普通流量查 main 的规则，最后选择已有 Exit Node，避免安装过程短暂切换普通出口；仅在本次 Runner 安装 `dnsmasq-base` 与 `nftables`。dnsmasq 监听回环地址，把目标解析结果写入预建的 IPv4/IPv6 nft 集合；分流期间临时停止 `systemd-resolved` 并令 `/etc/resolv.conf` 直指 `127.0.0.1`，防止 `systemd-resolved` 二次追查 CNAME 目标（例如 `wss*.doubao.com -> *.bytelb.net`、`www.doubao.com -> *.cdnbuild.net`）落入 Runner 直连 DNS 漏进 nft 集合。Chrome 管理策略关闭 DoH 且禁用 QUIC，确保使用系统 DNS 与受 MSS 钳制的 TCP；未设置 HTTP/SOCKS 代理。
 
 `inet learnwords` 的 output route 链给集合内地址打 `0x100` 标记，大陆 DNS 查询同样打标；postrouting 仅对这些出 TUN 的包做 masquerade，避免 output 改路由后保留原始网卡源地址。另在 postrouting 对 TUN 的 TCP SYN 按实际路由 MTU 限制 MSS；真实诊断发现改路由后 SYN 仍为 1460，超过 Tailscale 1280 MTU，豆包 TLS 握手超时。Tailscale 自身的 `0x80000/0xff0000` 标记优先保留。策略规则在官方 underlay 规则之后、默认 Tailscale 规则之前：5260 为目标标记查表 52，5261 保留 overlay 路由，5265 查原 main 表，5266 终止没有原生路由的流量，避免普通 IPv6 意外使用大陆出口。集合随任务结束清空，不维护静态 CDN IP 表。
 

@@ -41,7 +41,13 @@ def save_baseline():
         ipv6 = curl_trace(6)
     except RuntimeError:
         ipv6 = {}
-    STATE.write_text(json.dumps({'interface': route['dev'], 'dns': resolvers, 'ipv4': ipv4, 'ipv6': ipv6}))
+    resolv_path = Path('/etc/resolv.conf')
+    resolv_target = os.readlink(resolv_path) if resolv_path.is_symlink() else None
+    resolv_text = None if resolv_target else resolv_path.read_text()
+    STATE.write_text(json.dumps({
+        'interface': route['dev'], 'dns': resolvers, 'ipv4': ipv4, 'ipv6': ipv6,
+        'resolv_target': resolv_target, 'resolv_text': resolv_text,
+    }))
     STATE.chmod(0o600)
     with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as stream:
         stream.write('RUNNER_PUBLIC_IPV4=' + ipv4['ip'] + '\nRUNNER_PUBLIC_IPV6=' + ipv6.get('ip', '') + '\n')
@@ -53,6 +59,14 @@ def start_split():
     version = subprocess.check_output(['dnsmasq', '--version'], text=True)
     if 'no-nftset' in version or 'nftset' not in version:
         raise RuntimeError('dnsmasq 缺少 nftset 支持')
+    v6_reject = ''
+    if not os.getenv('TS_EXPECTED_IPV6'):
+        # Mainland exit node has no public IPv6; reject target AAAA locally for instant IPv4 fallback.
+        v6_reject = '''
+      chain lw_v6_reject {
+        type filter hook output priority filter; policy accept;
+        ip6 daddr @doubao6 counter reject with icmpv6 type addr-unreachable
+      }'''
     rules = '''table inet learnwords {
       set doubao4 { type ipv4_addr; }
       set doubao6 { type ipv6_addr; }
@@ -70,7 +84,7 @@ def start_split():
       chain lw_postrouting {
         type nat hook postrouting priority srcnat; policy accept;
         oifname "tailscale0" meta mark & 0x100 == 0x100 counter masquerade
-      }
+      }''' + v6_reject + '''
     }'''
     # Output marking happens after source selection; SNAT gives Tailscale its own allowed source IP.
     subprocess.run(['sudo', 'nft', '-f', '-'], input=rules, text=True, check=True)
@@ -84,7 +98,7 @@ def start_split():
     run('tailscale', 'set', '--exit-node=' + required_env('TS_EXIT_NODE'), '--exit-node-allow-lan-access=false')
     domains = domain_names()
     lines = ['port=53', 'listen-address=127.0.0.1', 'bind-interfaces', 'no-resolv', 'user=root', 'group=root',
-             'cache-size=1000', 'all-servers', 'pid-file=' + str(DIRECTORY / 'dnsmasq.pid'),
+             'cache-size=1000', 'all-servers', 'log-queries', 'pid-file=' + str(DIRECTORY / 'dnsmasq.pid'),
              'log-facility=' + str(DIRECTORY / 'dnsmasq.log')]
     lines.extend('server=' + resolver for resolver in state['dns'])
     for domain in domains:
@@ -94,9 +108,12 @@ def start_split():
     config = DIRECTORY / 'dnsmasq.conf'
     config.write_text('\n'.join(lines) + '\n')
     run('dnsmasq', '--conf-file=' + str(config))
-    run('resolvectl', 'dns', state['interface'], '127.0.0.1')
-    run('resolvectl', 'domain', state['interface'], '~.')
-    run('resolvectl', 'flush-caches')
+    # Bypass systemd-resolved so CNAME targets (e.g. wss*.doubao.com -> *.bytelb.net) are not
+    # re-queried separately to direct DNS and omitted from the nftset.
+    run('systemctl', 'stop', 'systemd-resolved', check=False)
+    run('rm', '-f', '/etc/resolv.conf')
+    subprocess.run(['sudo', 'tee', '/etc/resolv.conf'], input='nameserver 127.0.0.1\noptions edns0\n',
+                   text=True, stdout=subprocess.DEVNULL, check=True)
     run('mkdir', '-p', str(POLICY.parent))
     subprocess.run(['sudo', 'tee', str(POLICY)], input='{"DnsOverHttpsMode":"off"}\n', text=True,
                    stdout=subprocess.DEVNULL, check=True)
@@ -105,13 +122,19 @@ def start_split():
 
 def stop_split():
     run('tailscale', 'set', '--exit-node=', check=False)
-    if STATE.exists():
-        state = json.loads(STATE.read_text())
-        run('resolvectl', 'revert', state['interface'], check=False)
-        run('resolvectl', 'flush-caches', check=False)
     pid = DIRECTORY / 'dnsmasq.pid'
     if pid.exists():
         run('kill', '-TERM', str(int(pid.read_text().strip())), check=False)
+    if STATE.exists():
+        state = json.loads(STATE.read_text())
+        if state.get('resolv_target'):
+            run('ln', '-sfn', state['resolv_target'], '/etc/resolv.conf', check=False)
+        elif state.get('resolv_text'):
+            subprocess.run(['sudo', 'tee', '/etc/resolv.conf'], input=state['resolv_text'],
+                           text=True, stdout=subprocess.DEVNULL, check=False)
+        run('systemctl', 'start', 'systemd-resolved', check=False)
+        run('resolvectl', 'revert', state['interface'], check=False)
+        run('resolvectl', 'flush-caches', check=False)
     for family in ('-4', '-6'):
         for priority in ('5260', '5261', '5265', '5266'):
             run('ip', family, 'rule', 'del', 'pref', priority, check=False)

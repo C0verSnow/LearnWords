@@ -77,6 +77,79 @@ class BrowserPage(BaseHTTPRequestHandler):
                 "fetch('/chat/completion', {method: 'POST'}).then(() => {"
                 "document.querySelector('#answer').innerHTML = '<span id=failed>发送失败</span>';"
                 "});")
+        if self.path == "/transient-failed":
+            self.server.transient_visits += 1
+            if self.server.transient_visits <= self.server.transient_fail_visits:
+                page = page.replace(
+                    "document.querySelector('#answer').textContent = "
+                    + json.dumps(json.dumps(content, ensure_ascii=False)) + ";",
+                    "fetch('/im/message/send_rate_limit', {method: 'POST'}).then(() => {"
+                    "document.querySelector('#answer').innerHTML = '<span id=failed>发送失败</span>';"
+                    "});")
+        if self.path == "/stale-failed":
+            page = page.replace(
+                '<div id="account">test account</div>',
+                '<div id="account">test account</div><span id="failed">历史失败图标</span>',
+            )
+        if self.path == "/late-hydrate":
+            page = page.replace(
+                '<div id="editor" contenteditable="true"><p><br></p></div><button id="send">send</button>',
+                '<textarea id="editor" data-testid="chat_input_input"></textarea><button id="send" disabled aria-disabled="true">send</button>',
+            )
+            page = page.replace(
+                "document.querySelector('#editor').oninput = () => {",
+                "document.querySelector('#editor').oninput = null;\n"
+                "setTimeout(() => {\n"
+                "  document.querySelector('#editor').addEventListener('input', event => {\n"
+                "    const send = document.querySelector('#send');\n"
+                "    const hasText = (event.target.value || '').trim().length > 0;\n"
+                "    send.disabled = !hasText;\n"
+                "    send.setAttribute('aria-disabled', hasText ? 'false' : 'true');\n"
+                "  });\n"
+                "}, 2500);\n"
+                "const unusedOnInput = () => {",
+            )
+        if self.path == "/swap-on-send":
+            page = page.replace(
+                '<div id="editor" contenteditable="true"><p><br></p></div>',
+                '<div id="editor-host"><textarea id="editor" data-testid="chat_input_input"></textarea></div>',
+            )
+            page = page.replace(
+                "document.querySelector('#send').onclick = () => {",
+                "window.sendClicks = 0;\n"
+                "document.querySelector('#send').onclick = () => {\n"
+                "  window.sendClicks += 1;\n"
+                "  if (window.sendClicks === 1) {\n"
+                "    const draft = document.querySelector('#editor').value;\n"
+                "    document.querySelector('#editor-host').innerHTML = "
+                "'<div id=\"editor\" class=\"tiptap ProseMirror\" contenteditable=\"true\"></div>';\n"
+                "    document.querySelector('#editor').textContent = draft;\n"
+                "    return;\n"
+                "  }\n",
+            )
+        if self.path == "/ssr-to-tiptap":
+            page = page.replace(
+                '<div id="editor" contenteditable="true"><p><br></p></div>',
+                '<div id="editor-host"><textarea id="editor" data-testid="chat_input_input"></textarea></div>',
+            )
+            page = page.replace(
+                "</script>",
+                "setTimeout(() => {"
+                "  document.querySelector('#editor-host').innerHTML = "
+                "'<div id=\"editor\" class=\"tiptap ProseMirror\" contenteditable=\"true\"><p><br></p></div>';"
+                "}, 1200);"
+                "</script>",
+            )
+        if self.path == "/stuck-draft":
+            page = page.replace(
+                '<div id="editor" contenteditable="true"><p><br></p></div>',
+                '<div id="editor" class="tiptap ProseMirror" contenteditable="true"><p><br></p></div>',
+            )
+            page = page.replace(
+                "document.querySelector('#send').onclick = () => {",
+                "document.querySelector('#send').onclick = () => { return; };\n"
+                "const unusedSend = () => {",
+            )
         if self.path == "/missing-editor":
             self.server.editor_visits += 1
             if self.server.editor_visits <= self.server.missing_editor_visits:
@@ -119,6 +192,15 @@ class BrowserPage(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'event: STREAM_ERROR\ndata: {"error_code":710022004,"error_msg":"rate limited"}\n\n')
             return
+        if self.path == "/im/message/send_rate_limit":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({
+                "status_code": 0,
+                "downlink_body": {"check_message_send_rate_limit_downlink_body": {"is_limit": False, "limit_time": 0}},
+            }).encode())
+            return
         self.server.profile_archive = self.rfile.read(int(self.headers["Content-Length"]))
         self.send_response(200)
         self.end_headers()
@@ -138,7 +220,7 @@ class BrowserTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         base_url = f"http://127.0.0.1:{server.server_port}/editor/"
         config = load_config()["doubao"]
-        config.update(url=base_url + "nested", timeout=10, send="css:#send", answer="css:#answer",
+        config.update(url=base_url + "nested", timeout=10, page_timeout=5, send="css:#send", answer="css:#answer",
                       authenticated="css:#account", new_chat="css:#new",
                       generating="css:#not-generating", failed="css:#failed")
         with tempfile.TemporaryDirectory() as directory, \
@@ -234,6 +316,7 @@ class BrowserTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as directory, \
                     patch("src.main.ROOT", Path(directory)), \
+                    patch("src.doubao.save_profile") as save_mock, \
                     patch.dict(os.environ, {"SESSION_MODE": "none", "SUPABASE_URL": "", "BROWSER_DIRECTORY": directory}):
                 root = Path(directory)
                 self.assertEqual(generate_cards(manifest, config, root, root / "manifest.json"), [])
@@ -241,11 +324,168 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(set(manifest["failed"]), {"approach", "context"})
                 for reason in manifest["failed"].values():
                     self.assertIn("发送失败", reason)
+                    self.assertIn("710022004", reason)
                 self.assertFalse((root / "docs/explanations").exists())
+                save_mock.assert_not_called()
         finally:
             server.shutdown()
             server.server_close()
             thread.join()
+
+    def test_transient_send_failure_retries_without_aborting_batch(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), BrowserPage)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        config = load_config()
+        config["attempts"] = 2
+        config["doubao"].update(
+            url=f"http://127.0.0.1:{server.server_port}/transient-failed", timeout=10,
+            page_timeout=5, render_settle=0.1,
+            input="css:#editor", send="css:#send", answer="css:#answer",
+            authenticated="css:#account", new_chat="css:#new",
+            generating="css:#not-generating", failed="css:#failed",
+        )
+        for fail_visits in (1, 2):
+            with self.subTest(fail_visits=fail_visits), tempfile.TemporaryDirectory() as directory, \
+                    patch("src.main.ROOT", Path(directory)), \
+                    patch("src.doubao.save_profile") as save_mock, \
+                    patch.dict(os.environ, {"SESSION_MODE": "none", "SUPABASE_URL": "", "BROWSER_DIRECTORY": directory}):
+                server.transient_visits = 0
+                server.transient_fail_visits = fail_visits
+                manifest = {"selected": ["approach"], "succeeded": [], "failed": {}}
+                root = Path(directory)
+                cards = generate_cards(manifest, config, root, root / "manifest.json")
+                self.assertEqual(server.transient_visits, 2)
+                if fail_visits == 1:
+                    self.assertEqual([card["Word"] for card in cards], ["approach"])
+                    self.assertEqual(manifest["succeeded"], ["approach"])
+                    self.assertEqual(manifest["failed"], {})
+                else:
+                    self.assertEqual(cards, [])
+                    self.assertIn("单次发送失败", manifest["failed"]["approach"])
+                    save_mock.assert_not_called()
+
+    def test_textarea_swap_swallowing_click_retries_send_and_succeeds(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), BrowserPage)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        config = load_config()["doubao"]
+        config.update(
+            url=f"http://127.0.0.1:{server.server_port}/swap-on-send", timeout=20,
+            page_timeout=10, render_settle=0.1,
+            send="css:#send", answer="css:#answer",
+            authenticated="css:#account", new_chat="css:#new",
+            generating="css:#not-generating", failed="css:#failed",
+        )
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"SESSION_MODE": "none", "BROWSER_DIRECTORY": directory}):
+            browser = Doubao(config)
+            try:
+                browser.restore()
+                self.assertEqual(browser.generate("approach")["Word"], "approach")
+                self.assertEqual(browser.page.run_js("return window.sendClicks"), 2)
+                self.assertTrue(browser.last_diag.get("send_retried_after_swap"))
+            finally:
+                browser.close()
+
+    def test_stale_failed_icon_baseline_and_external_listener_rejection(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), BrowserPage)
+        server.rejections = 0
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        config = load_config()["doubao"]
+        config.update(
+            url=f"http://127.0.0.1:{server.server_port}/stale-failed", timeout=15,
+            page_timeout=10, render_settle=0.1,
+            input="css:#editor", send="css:#send", answer="css:#answer",
+            authenticated="css:#account", new_chat="css:#new",
+            generating="css:#not-generating", failed="css:#failed",
+        )
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"SESSION_MODE": "none", "BROWSER_DIRECTORY": directory}):
+            browser = Doubao(config)
+            try:
+                browser.restore()
+                # Pre-existing failed icon from earlier history must not abort a fresh valid answer.
+                self.assertEqual(browser.generate("approach")["Word"], "approach")
+                # External listener (as in scripts/session.py) must still detect 710022004 without draining queue.
+                browser.page.listen.start(True)
+                browser.page.get(f"http://127.0.0.1:{server.server_port}/rejected")
+                from src.doubao import LoginExpired
+                with self.assertRaisesRegex(LoginExpired, "710022004"):
+                    browser.generate("approach")
+                self.assertGreater(browser.page.listen._caught.qsize(), 0)
+            finally:
+                browser.close()
+
+    def test_late_hydrated_textarea_retriggers_input_to_enable_send(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), BrowserPage)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        config = load_config()["doubao"]
+        config.update(
+            url=f"http://127.0.0.1:{server.server_port}/late-hydrate", timeout=20,
+            page_timeout=15, render_settle=0.1,
+            input="css:#editor", input_fallbacks=[],
+            send="css:#send", answer="css:#answer",
+            authenticated="css:#account", new_chat="css:#new",
+            generating="css:#not-generating", failed="css:#failed",
+        )
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"SESSION_MODE": "none", "BROWSER_DIRECTORY": directory}):
+            browser = Doubao(config)
+            try:
+                browser.restore()
+                self.assertEqual(browser.generate("approach")["Word"], "approach")
+                self.assertTrue(browser.last_diag.get("input_retriggered"))
+            finally:
+                browser.close()
+
+    def test_ssr_textarea_waits_for_tiptap_and_stuck_draft_fails_fast(self):
+        from src.doubao import SendFailed
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), BrowserPage)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        config = load_config()["doubao"]
+        config.update(
+            url=f"http://127.0.0.1:{server.server_port}/ssr-to-tiptap", timeout=60,
+            page_timeout=10, render_settle=0.1,
+            send="css:#send", answer="css:#answer",
+            authenticated="css:#account", new_chat="css:#new",
+            generating="css:#not-generating", failed="css:#failed",
+        )
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"SESSION_MODE": "none", "BROWSER_DIRECTORY": directory}):
+            browser = Doubao(config)
+            try:
+                browser.restore()
+                self.assertEqual(browser.generate("approach")["Word"], "approach")
+                self.assertEqual(browser.last_diag.get("editor_tag"), "div")
+                browser.page.get(f"http://127.0.0.1:{server.server_port}/stuck-draft")
+                started = time.monotonic()
+                with self.assertRaisesRegex(SendFailed, "草稿仍滞留"):
+                    browser.generate("approach")
+                self.assertLess(time.monotonic() - started, 25)
+                self.assertTrue(browser.last_diag.get("send_retried_after_swap"))
+                self.assertTrue(browser.last_diag.get("send_retried_with_enter"))
+            finally:
+                browser.close()
 
     def test_chrome_query_and_storage_restore_in_fresh_profile(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), BrowserPage)

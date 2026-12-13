@@ -8,7 +8,7 @@ from src.anki import build_package
 from src.archive import build_archive
 from src.config import ROOT, load_config, required_env
 from src.content import parse_content
-from src.doubao import ChatInputUnavailable, Doubao, LoginExpired
+from src.doubao import ChatInputUnavailable, Doubao, LoginExpired, SendFailed
 from src.github import GitHub, GitHubError
 from src.pronunciation import pronunciation
 from src.repository import checkpoint, read_json, utc_now, write_json
@@ -111,6 +111,8 @@ def generate_cards(manifest, config, output, manifest_path):
     cards = []
     browser = None
     browser_ready = False
+    needs_reopen = False
+    generated_via_browser = False
     attempts = config["attempts"]
     try:
         for index, word in enumerate(manifest["selected"]):
@@ -121,12 +123,14 @@ def generate_cards(manifest, config, output, manifest_path):
                     if cached is None:
                         if browser is None:
                             browser = Doubao(config["doubao"])
-                        reopen = browser_ready and attempt > 1
+                        reopen = browser_ready and (attempt > 1 or needs_reopen)
                         if not browser_ready:
                             browser.restore()
                             browser_ready = True
                         content = browser.generate(word, reopen=reopen)
                         write_json(content_path, content)
+                        generated_via_browser = True
+                        needs_reopen = False
                     else:
                         content = parse_content(json.dumps(cached), word)
                     card = {**content, **pronunciation(word, output / "media")}
@@ -137,19 +141,22 @@ def generate_cards(manifest, config, output, manifest_path):
                 except LoginExpired as error:
                     for pending in manifest["selected"][index:]:
                         manifest["failed"][pending] = str(error)
+                    detail = _format_browser_diag(browser)
                     print(
-                        f"{word} 触发登录或风控限制：{error}；停止后续单词"
+                        f"{word} 触发登录或风控限制：{error}{detail}；停止后续单词"
                         f"（已制卡 {len(manifest['succeeded'])}，失败 {len(manifest['failed'])}）。",
                         flush=True,
                     )
                     return cards
                 except Exception as error:
-                    reason = str(error) if isinstance(error, ChatInputUnavailable) else type(error).__name__
+                    needs_reopen = True
+                    reason = str(error) if isinstance(error, (ChatInputUnavailable, SendFailed)) else type(error).__name__
+                    detail = _format_browser_diag(browser)
                     if attempt == attempts:
                         manifest["failed"][word] = reason
-                        print(f"{word} 第 {attempt}/{attempts} 次尝试失败：{reason}。已达最大重试次数。", flush=True)
+                        print(f"{word} 第 {attempt}/{attempts} 次尝试失败：{reason}{detail}。已达最大重试次数。", flush=True)
                     else:
-                        print(f"{word} 第 {attempt}/{attempts} 次尝试失败：{reason}。将自动重试。", flush=True)
+                        print(f"{word} 第 {attempt}/{attempts} 次尝试失败：{reason}{detail}。将自动重试。", flush=True)
             write_json(manifest_path, manifest)
             total = len(manifest["selected"])
             if word in manifest["failed"]:
@@ -167,7 +174,27 @@ def generate_cards(manifest, config, output, manifest_path):
         return cards
     finally:
         if browser is not None:
+            if not generated_via_browser:
+                browser.persist = False
             browser.close()
+
+
+def _format_browser_diag(browser):
+    diag = getattr(browser, "last_diag", None)
+    if not isinstance(diag, dict) or not diag:
+        return ""
+    parts = []
+    if diag.get("editor_tag"):
+        parts.append(f"editor={diag['editor_tag']}")
+    if "input_len_after" in diag:
+        parts.append(f"len={diag['input_len_after']}")
+    if diag.get("send_retried_after_swap"):
+        parts.append("send_retried=True")
+    if diag.get("failed_icon"):
+        parts.append("failed_icon=True")
+    if diag.get("parse_error"):
+        parts.append(f"parse={diag['parse_error']}")
+    return f"（{', '.join(parts)}）" if parts else ""
 
 
 def summary(manifest):
