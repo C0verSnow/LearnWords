@@ -83,6 +83,7 @@ class Doubao:
         from DrissionPage.common import Keys
         from DrissionPage.errors import ElementLostError
 
+        text_prompt = prompt(word)
         for attempt in range(3):
             editor = self.find_chat_input(tab)
             previous = [ele.text for ele in tab.eles(self.config["answer"], timeout=0)]
@@ -105,7 +106,7 @@ class Doubao:
                         const selection = window.getSelection();
                         selection.removeAllRanges(); selection.addRange(range);""")
                 tab.actions.type(Keys.BACKSPACE)
-                editor.input(prompt(word))
+                editor.input(text_prompt)
                 self.last_diag["input_len_after"] = len(
                     (editor.value if editor.tag == "textarea" else editor.text) or ""
                 )
@@ -116,6 +117,8 @@ class Doubao:
                 time.sleep(0.5)
         if self.config.get("send"):
             self._click_send(tab)
+            # Doubao can swap SSR <textarea> to TipTap mid-click, leaving the draft unsent.
+            self._retry_send_if_draft_retained(tab, previous, len(text_prompt))
         else:
             editor.input(Keys.ENTER)
         deadline = time.monotonic() + self.config["timeout"]
@@ -182,6 +185,37 @@ class Doubao:
             except ElementLostError:
                 time.sleep(0.25)
         raise RuntimeError("未找到新建聊天按钮，请更新 new_chat 选择器")
+
+    def _retry_send_if_draft_retained(self, tab, previous, prompt_length):
+        if prompt_length < 20:
+            return
+        deadline = time.monotonic() + 2.5
+        while time.monotonic() < deadline:
+            if self.config.get("failed") and tab.ele(self.config["failed"], timeout=0):
+                return
+            if tab.ele(self.config["generating"], timeout=0):
+                return
+            if len(tab.eles(self.config["answer"], timeout=0)) > len(previous):
+                return
+            if self._current_input_length(tab) < int(prompt_length * 0.8):
+                return
+            time.sleep(0.25)
+        self.last_diag["send_retried_after_swap"] = True
+        self._click_send(tab)
+
+    def _current_input_length(self, tab):
+        from DrissionPage.errors import ElementLostError
+
+        selectors = [self.config["input"], *self.config.get("input_fallbacks", [])]
+        for selector in selectors:
+            for editor in tab.eles(selector, timeout=0):
+                try:
+                    if editor.states.has_rect and editor.states.is_displayed and editor.states.is_enabled:
+                        content = editor.value if editor.tag == "textarea" else editor.text
+                        return len((content or "").strip())
+                except ElementLostError:
+                    continue
+        return 0
 
     def _click_send(self, tab):
         from DrissionPage.errors import ElementLostError

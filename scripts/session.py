@@ -231,6 +231,14 @@ def safe_failure_summary(page, page_state, network, config, word, error, last_di
         hosts.setdefault(host, set()).add(status)
     from collections import Counter
     inflight = Counter((x.get("host"), x.get("path"), x.get("completion")) for x in network.get("inflight", []))
+    dns_direct, dns_tun = parse_dnsmasq_queries()
+    try:
+        targets_info = [
+            {"type": t.get("type"), "url": (t.get("url") or "").split("?")[0]}
+            for t in (page.run_cdp("Target.getTargets").get("targetInfos") or [])
+        ]
+    except Exception:
+        targets_info = []
     return {
         "error_type": type(error).__name__,
         "error_msg": str(error),
@@ -246,10 +254,30 @@ def safe_failure_summary(page, page_state, network, config, word, error, last_di
         "last_diag": last_diag or {},
         "signals": {term: term in body for term in terms if term in body},
         "frames": [frame.get("src") for frame in page_state.get("frames", []) if frame.get("displayed")],
+        "cdp_targets": targets_info,
+        "dns_direct": dns_direct,
+        "dns_tun": dns_tun,
         "hosts": {h: sorted(s) for h, s in sorted(hosts.items())},
         "network_completed": completed[-60:],
         "network_inflight": [{"host": k[0], "path": k[1], "completion": k[2], "count": v} for k, v in inflight.items()],
     }
+
+
+def parse_dnsmasq_queries():
+    log_path = Path(".session/network/dnsmasq.log")
+    if not log_path.is_file():
+        return [], []
+    direct, tun = set(), set()
+    for line in log_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        match = re.search(r"forwarded (\S+) to (\S+)", line)
+        if not match:
+            continue
+        domain, upstream = match.group(1), match.group(2)
+        if upstream in ("114.114.114.114", "223.5.5.5"):
+            tun.add(domain)
+        else:
+            direct.add(domain)
+    return sorted(direct), sorted(tun)
 
 
 def status_fields(value):
