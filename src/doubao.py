@@ -266,22 +266,22 @@ class Doubao:
                     if self._is_submission_observed(tab, previous, previous_failed, prompt_length):
                         return
             remaining = deadline - time.monotonic()
-            if remaining <= 0 or self._wait_until_submitted(tab, previous, previous_failed, prompt_length, min(3.0, remaining)):
-                if self._is_submission_observed(tab, previous, previous_failed, prompt_length):
-                    return
+            if remaining <= 0:
                 break
+            if self._wait_until_submitted(tab, previous, previous_failed, prompt_length, min(3.0, remaining)):
+                return
             self.last_diag["send_retried_with_enter"] = True
             try:
                 editor = self.find_chat_input(tab, prefer_rich=False)
-                editor.click()
+                editor.click(timeout=2.0)
                 tab.actions.type(Keys.ENTER)
             except (ElementLostError, NoRectError, ChatInputUnavailable):
                 pass
             remaining = deadline - time.monotonic()
-            if remaining <= 0 or self._wait_until_submitted(tab, previous, previous_failed, prompt_length, min(3.0, remaining)):
-                if self._is_submission_observed(tab, previous, previous_failed, prompt_length):
-                    return
+            if remaining <= 0:
                 break
+            if self._wait_until_submitted(tab, previous, previous_failed, prompt_length, min(3.0, remaining)):
+                return
         raise SendFailed("豆包消息未提交（草稿仍滞留在输入框中），请重试")
 
     def _wait_until_submitted(self, tab, previous, previous_failed, prompt_length, timeout):
