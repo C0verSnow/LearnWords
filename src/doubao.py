@@ -92,7 +92,7 @@ class Doubao:
 
     def wait_for_answer(self, tab, word):
         from DrissionPage.common import Keys
-        from DrissionPage.errors import ElementLostError
+        from DrissionPage.errors import ElementLostError, NoRectError
 
         text_prompt = prompt(word)
         owned_listener = not tab.listen.listening
@@ -132,7 +132,7 @@ class Doubao:
                         (editor.value if editor.tag == "textarea" else editor.text) or ""
                     )
                     break
-                except ElementLostError:
+                except (ElementLostError, NoRectError):
                     if attempt == 2:
                         raise
                     time.sleep(0.5)
@@ -213,7 +213,7 @@ class Doubao:
             time.sleep(settle)
 
     def _click_new_chat(self, tab):
-        from DrissionPage.errors import ElementLostError
+        from DrissionPage.errors import ElementLostError, NoRectError
 
         page_timeout = self.config.get("page_timeout", 30)
         had_answers = any((ele.text or "").strip() for ele in tab.eles(self.config["answer"], timeout=0))
@@ -223,7 +223,7 @@ class Doubao:
             new_chat = tab.ele(self.config["new_chat"], timeout=min(2, remaining))
             if new_chat:
                 try:
-                    if new_chat.states.is_displayed and new_chat.click(timeout=min(2, remaining)):
+                    if new_chat.states.has_rect and new_chat.states.is_displayed and new_chat.click(timeout=min(2, remaining)):
                         if had_answers:
                             clear_deadline = time.monotonic() + 3
                             while time.monotonic() < clear_deadline:
@@ -231,14 +231,14 @@ class Doubao:
                                     break
                                 time.sleep(0.2)
                         return
-                except ElementLostError:
+                except (ElementLostError, NoRectError):
                     pass
             time.sleep(0.25)
         raise RuntimeError("未找到新建聊天按钮，请更新 new_chat 选择器")
 
     def _retry_send_if_draft_retained(self, tab, previous, previous_failed, prompt_length):
         from DrissionPage.common import Keys
-        from DrissionPage.errors import ElementLostError
+        from DrissionPage.errors import ElementLostError, NoRectError
 
         if prompt_length < 20:
             return
@@ -268,7 +268,7 @@ class Doubao:
                 editor = self.find_chat_input(tab, prefer_rich=False)
                 editor.click()
                 tab.actions.type(Keys.ENTER)
-            except (ElementLostError, ChatInputUnavailable):
+            except (ElementLostError, NoRectError, ChatInputUnavailable):
                 pass
             remaining = deadline - time.monotonic()
             if remaining <= 0 or self._wait_until_submitted(tab, previous, previous_failed, prompt_length, min(3.0, remaining)):
@@ -361,7 +361,7 @@ class Doubao:
 
     def _retrigger_input(self, tab, text_prompt):
         from DrissionPage.common import Keys
-        from DrissionPage.errors import ElementLostError
+        from DrissionPage.errors import ElementLostError, NoRectError
 
         try:
             editor = self.find_chat_input(tab, prefer_rich=False)
@@ -390,11 +390,11 @@ class Doubao:
                 tab.actions.type(Keys.SPACE)
                 tab.actions.type(Keys.BACKSPACE)
             self.last_diag["input_retriggered"] = True
-        except ElementLostError:
+        except (ElementLostError, NoRectError):
             pass
 
     def _click_send(self, tab, on_still_disabled=None, *, by_js=None, timeout=None):
-        from DrissionPage.errors import ElementLostError
+        from DrissionPage.errors import ElementLostError, NoRectError
 
         page_timeout = self.config.get("page_timeout", 30) if timeout is None else timeout
         started = time.monotonic()
@@ -421,7 +421,7 @@ class Doubao:
                     }
                     if ready and send_button.click(by_js=by_js, timeout=min(2, max(0.5, deadline - time.monotonic()))):
                         return
-                except ElementLostError:
+                except (ElementLostError, NoRectError):
                     pass
             if found and on_still_disabled and nudges < 2 and time.monotonic() >= next_nudge:
                 on_still_disabled()

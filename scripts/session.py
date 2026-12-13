@@ -60,7 +60,7 @@ def main():
                 {"dns_direct": dns_direct, "dns_tun": dns_tun, "ws_events": ws_events[-20:]},
                 ensure_ascii=False,
             ), flush=True)
-    except (TimeoutError, RuntimeError) as error:
+    except Exception as error:
         from scripts.remote_login import snapshot, storage
 
         browser.persist = False
