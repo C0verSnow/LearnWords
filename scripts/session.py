@@ -16,7 +16,7 @@ import requests
 from scripts.tailscale_split import target_addresses
 from src.config import load_config, required_env
 from src.content import parse_content
-from src.doubao import Doubao
+from src.doubao import Doubao, SendFailed
 from src.session import restore_profile, save_profile
 
 
@@ -52,10 +52,16 @@ def main():
             ws_events = attach_ws_observer(browser.page)
             browser.restore()
             print("Doubao login restore confirmed.", flush=True)
-            browser.generate("approach")
+            try:
+                browser.generate("approach")
+                attempt_used = 1
+            except SendFailed as first_error:
+                print(f"Probe attempt 1 SendFailed ({first_error}); retrying with reopen=True.", flush=True)
+                browser.generate("approach", reopen=True)
+                attempt_used = 2
             editor_tag = browser.last_diag.get("editor_tag") or "unknown"
             dns_direct, dns_tun = parse_dnsmasq_queries()
-            print(f"登录恢复及完整内容查询通过，用时 {time.monotonic() - started:.1f} 秒（编辑器：{editor_tag}）。", flush=True)
+            print(f"登录恢复及完整内容查询通过，用时 {time.monotonic() - started:.1f} 秒（尝试 {attempt_used} 次，编辑器：{editor_tag}）。", flush=True)
             print("Probe DNS/WS summary: " + json.dumps(
                 {"dns_direct": dns_direct, "dns_tun": dns_tun, "ws_events": ws_events[-20:]},
                 ensure_ascii=False,

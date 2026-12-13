@@ -245,6 +245,12 @@ class Doubao:
             return
         if self._wait_until_submitted(tab, previous, previous_failed, prompt_length, 2.5):
             return
+        # If the send button is disabled after click, Doubao may be awaiting send_rate_limit over DERP;
+        # wait patiently before disturbing the editor.
+        if not self._has_ready_send_button(tab):
+            wait_busy = min(15.0, float(self.config.get("page_timeout", 30)) * 0.5)
+            if self._wait_until_submitted(tab, previous, previous_failed, prompt_length, wait_busy):
+                return
         budget = max(8.5, float(self.config.get("page_timeout", 30)))
         deadline = time.monotonic() + max(6.0, budget - 2.5)
         attempt = 0
@@ -283,6 +289,23 @@ class Doubao:
             if self._wait_until_submitted(tab, previous, previous_failed, prompt_length, min(3.0, remaining)):
                 return
         raise SendFailed("豆包消息未提交（草稿仍滞留在输入框中），请重试")
+
+    def _has_ready_send_button(self, tab):
+        from DrissionPage.errors import ElementLostError
+
+        if not self.config.get("send"):
+            return False
+        for send_button in tab.eles(self.config["send"], timeout=0):
+            try:
+                if (send_button.states.has_rect
+                        and send_button.states.is_displayed
+                        and send_button.states.is_enabled
+                        and send_button.attr("aria-disabled") != "true"
+                        and send_button.attr("data-disabled") != "true"):
+                    return True
+            except ElementLostError:
+                continue
+        return False
 
     def _wait_until_submitted(self, tab, previous, previous_failed, prompt_length, timeout):
         deadline = time.monotonic() + timeout
