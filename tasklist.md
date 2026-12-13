@@ -24,13 +24,13 @@
 
 - [1797143476] 遇到的问题有两个：一是用远端 Actions 截图再转传二维码，一来一回几分钟二维码就过期；二是豆包新版侧边栏去掉了外层 `[data-sidebar-footer-account-menu]` 属性，就算档案恢复登录成功，旧选择器还是会报“登录未确认”。通用解决步骤：扫码登录改用本机 Docker 跑 Linux Chromium（`bash scripts/docker-login.sh`，打开 `http://127.0.0.1:3000` 实时扫码，确认登录后先正常停整个容器再加密上传）；遇到“登录未确认”时先看私有诊断截图和控件列表，如果头像 `data-testid="chat_header_avatar_button"` 已经出现而登录按钮消失，说明是外层选择器过严，优先放宽到稳定的内部 `data-testid` 并用远端 Probe 实测验证。
 
-## 问题7及解决模板：Tailscale DERP 下页面加载超时中止、水合切框吞点击及偶发发送失败误杀整批
+## 问题7及解决模板：Tailscale 分流 CNAME 漏走直连、加载中止风暴、水合切框与偶发发送失败误杀整批
 
-- [1797148170] 遇到的问题有四个连锁环节：一是 DrissionPage 默认 `normal` 加载模式叠加 `page_load = 30s` 和 `retry_times = 3`，在 Tailscale DERP 中继下一旦统计或静态资源超 30 秒就会中止全部请求并反复重载页面，叠加无公网 IPv6 目标 AAAA 回退拖慢；二是豆包初始渲染 `<textarea>` 并在水合瞬间切换为 TipTap `contenteditable`，吞掉首次发送点击导致草稿留在框内干等 180 秒超时；三是页面出现 `message_box_failed_icon` 时不区分真实风控（如 `710022004`、`is_limit: true`、验证码弹窗）和单次偶发发送失败，直接按 `LoginExpired` 终止整批；四是失败退出时仍覆盖上传了 Supabase 档案。通用解决步骤：切 `eager` 加载模式、放宽 `page_load` 到 60 秒以上并禁用 QUIC，无公网 IPv6 时用 `nftables` 本地快速拒绝对端 AAAA；点完发送后若 2.5 秒内草稿仍留在框内且未开始生成则补点一次；命中失败图标先核对登录态、页面验证词以及 `send_rate_limit`/`chat/completion` 响应，只有确认登录失效或风控限流才终止整批并禁止覆盖档案，否则仅按单次偶发失败重试当前词；整批 0 词经浏览器成功生成时禁止回写档案。
+- [1797151224] 遇到的问题有五个连锁环节：一是 Ubuntu Runner 上的 `systemd-resolved` 收到 `dnsmasq` 返回的 CNAME 后，会单独二次直查 CNAME 目标（如 `wss*.doubao.com -> direct.frontier-doubao-broker-v4.hl.bytelb.net`、`www.doubao.com -> l7-online-self-max.s.dsa.cdnbuild.net` 等 10 余个 CNAME），绕过 `doubao-domains.txt` 走美区直连 DNS 且不进 `@doubao4`，导致豆包 Frontier WebSocket 失败弹出 `message_box_failed_icon`；二是 DrissionPage 默认 `normal` 模式叠加 `page_load = 30s` 和 `retry_times = 3` 在 DERP 下反复中止重载页面，且无公网 IPv6 目标 AAAA 空等回退、QUIC 绕开 TCP MSS 钳制；三是抢先命中未水合的 SSR `<textarea>` 或水合切框吞点击/抛 `NoRectError`，导致发送按钮置灰或草稿滞留干等 180 秒；四是把所有 `message_box_failed_icon` 一刀切抛成 `LoginExpired` 直接杀死整批 5 个词；五是失败退出时仍把失败态档案写回 Supabase。通用解决步骤：分流期间停 `systemd-resolved` 并令 `/etc/resolv.conf` 直指 `127.0.0.1`（收尾按基线恢复），无公网 IPv6 时用 `lw_v6_reject` 本地快拒 `@doubao6`；浏览器切 `eager`、`page_load >= 60s` 并加 `--disable-quic`；优先等 TipTap 水合最多 20 秒再回退 `<textarea>`，点击全链路防 `(ElementLostError, NoRectError)`；点完发送后按钮置灰先静等 15 秒不打扰，若草稿仍滞留在 `page_timeout` 内补点/回车仍未提交就快速抛可重试 `SendFailed`；命中失败图标先查登录态、页面风控词与 `send_rate_limit`/`chat/completion`，仅真风控或登录失效才抛 `LoginExpired` 停整批并禁回写档案，0 词经浏览器成功时同样禁覆盖档案。
 
 ## 想做：
 
-- [1797148170] 提交 Issue #21 修复代码、测试与文档，创建 PR，跑通远端 Tests 与真实 session Probe 验收后合并 PR 并关闭 Issue #21。
+- [1797151224] 等待 PR #22 最终提交的远端 `Tests` 通过后，合并 PR #22 到 `main` 并关闭 Issue #21。
 
 ## 做完：
 
@@ -50,14 +50,15 @@
 - [1797143476] 启动本机 OrbStack 并运行 `scripts/docker_login.py`，用户在 `http://127.0.0.1:3000` 实时扫码完成豆包登录；脚本自动校验容器正常停止、加密上传 `doubao-profile.tar.gz.enc`（212 个文件，1,483,535 字节）并清理本机明文临时目录。
 - [1797143476] 排查 `main` 分支 `probe-session.yml`（49076446190）私有诊断，确认 Docker 档案在新 Ubuntu Runner 已恢复登录，定位豆包新版侧边栏去掉 `[data-sidebar-footer-account-menu]` 导致旧选择器误判，已更新 `config.yaml` 为 `css:[data-testid="chat_header_avatar_button"]` 并补完测试与文档。
 - [1797143732] 开启 PR #20，远端 `probe-session.yml`（49077156541）在新 Runner 成功解密恢复登录并在 40.4 秒完成 `approach` 真实查询，远端 `tests.yml`（49077156024）全部 31 项测试通过，PR #20 已合并至 `main` 并关闭 Issue #19。
-- [1797148170] 同步最新 `main` 并切出 `feature/issue-21-doubao-send-failure`；分析 `tg-654645764`（`49077960307`）日志与 manifest，并通过匿名域名 Probe（`49079576768`）及多轮远端会话 Probe（`49080072559`、`49080647592`、`49080902385`、`49081550748`、`49081912673`、`49082055319`）复现并定位 5 个根因：30 秒 `page_load` 中止重载风暴、无公网 IPv6 目标回退拖慢与未限流 QUIC、`<textarea>` 水合切换 TipTap 吞点击、`message_box_failed_icon` 未区分偶发失败与风控限流、失败时仍覆盖上传档案。
-- [1797148170] 在 GitHub 核对 `g1879/DrissionPage`、`Crazy-ChenMiLin/playwright-withdoubao-share-exporter`、`db-nice/CLI_Doubao` 的加载模式、监听队列与 `send_rate_limit` 接口；修改 `src/doubao.py`、`src/main.py`、`src/content.py`、`scripts/tailscale_split.py`、`scripts/session.py`，并在 `49083258271` 实测 7.8 秒恢复登录、83.5 秒完成 `approach` 真实查询；补齐 `tests/test_browser.py`、`tests/test_cards.py` 与文档。
+- [1797151224] 同步最新 `main` 并切出 `feature/issue-21-doubao-send-failure` 开启 PR #22；完整复盘 `tg-654645764`（`49077960307`）日志与 manifest，结合匿名域名 Probe（`49079576768`）及多轮远端会话 Probe（`49080072559`、`49080902385`、`49081550748`、`49082055319`、`49083934537`、`49084393553`、`49085768089`、`49086200911`、`49086396568`、`49087023651`、`49087683634`）查实全部 6 个连锁根因（核心包含 `systemd-resolved` 追查豆包 CNAME 漏走美区直连导致 `message_box_failed_icon`）。
+- [1797151224] 在 GitHub 核对 `g1879/DrissionPage` 与 `XDTrees/dsh-xdpool`、`jackwener/OpenCLI`、`linuxhsj/openclaw-zero-token`、`smart-open/TraeWorkAssistant`、`foxhui/WebAI2API`、`lumingya/universal-web-api`、`LauZzL/doubao-downloader`，落地 `scripts/tailscale_split.py`、`src/doubao.py`、`src/main.py`、`src/content.py`、`scripts/session.py`、`config.yaml`、`.github/workflows/make-cards.yml` 修复并补齐 5 项真实 Chrome 回归和文档。
+- [1797151224] 远端实测验收全部跑通：`Probe 49086797720`（零 CNAME 泄漏，首次 56.6 秒直通，`编辑器：div`）、`Probe 49088017524`（冷启动草稿滞留 34.6 秒快失败后 `reopen=True` 第 2 次 52.3 秒自愈通过，总计 97.7 秒，零 CNAME 泄漏、零 `failed_icon`），以及 `Tests 49087687542` 全部 36 项测试通过。
 
 ## 没做：
 
-- [1797148170] 按仓库约定未执行本地构建、编译或本地测试，全部交由远端 GitHub Actions `tests.yml` 与 `probe-session.yml` 验证。
-- [1797148170] 本机受 macOS 局域网路由限制无法直接 SSH `192.168.1.245`，未改动大陆出口服务器与路由器配置（远端网络预检与真实会话 Probe 已验证大陆出口正常）。
+- [1797151224] 按仓库约定未执行本地构建、编译或本地测试，全部交由远端 GitHub Actions `tests.yml` 与 `probe-session.yml` 验证。
+- [1797151224] 本机受 macOS 局域网权限边界限制未直连 SSH `192.168.1.245`，未改动大陆出口服务器与路由器配置（远端分流预检与多轮真实 Probe 已验证大陆出口正常）。
 
 ## 在做：
 
-- [1797148170] 推送完整修复、测试与文档，开 PR 并跟进远端 `Tests` 与最终 `Probe` 验收。
+- [1797151224] 按规范在最终提交前重整 `tasklist.md` 与文档并推送 PR #22，待最终 `Tests` 绿灯后合并 PR 并关闭 Issue #21。
