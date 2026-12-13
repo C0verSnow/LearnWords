@@ -36,10 +36,15 @@ class Doubao:
         options.set_argument("--no-sandbox")
         options.set_argument("--window-size=1440,1000")
         options.set_argument("--no-first-run")
+        options.set_argument("--disable-quic")
         options.remove_argument("--proxy-server")
         options.set_argument("--no-proxy-server")
         # Linux runners have no shared desktop keyring; encryption at rest is handled by the archive.
         options.set_argument("--password-store=basic")
+        # Eager mode returns on DOMContentLoaded so slow telemetry/CDN assets over Tailscale DERP
+        # do not trigger DrissionPage's 30s page_load abort-and-reload loop.
+        options.set_load_mode("eager")
+        options.set_timeouts(page_load=max(60, int(self.config.get("page_timeout", 30)) * 2))
         if os.getenv("CHROME_PATH"):
             options.set_browser_path(os.environ["CHROME_PATH"])
         options.save(str(ini_path))

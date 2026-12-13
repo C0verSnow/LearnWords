@@ -53,6 +53,14 @@ def start_split():
     version = subprocess.check_output(['dnsmasq', '--version'], text=True)
     if 'no-nftset' in version or 'nftset' not in version:
         raise RuntimeError('dnsmasq 缺少 nftset 支持')
+    v6_reject = ''
+    if not os.getenv('TS_EXPECTED_IPV6'):
+        # Mainland exit node has no public IPv6; reject target AAAA locally for instant IPv4 fallback.
+        v6_reject = '''
+      chain lw_v6_reject {
+        type filter hook output priority filter; policy accept;
+        ip6 daddr @doubao6 counter reject with icmpv6 type addr-unreachable
+      }'''
     rules = '''table inet learnwords {
       set doubao4 { type ipv4_addr; }
       set doubao6 { type ipv6_addr; }
@@ -70,7 +78,7 @@ def start_split():
       chain lw_postrouting {
         type nat hook postrouting priority srcnat; policy accept;
         oifname "tailscale0" meta mark & 0x100 == 0x100 counter masquerade
-      }
+      }''' + v6_reject + '''
     }'''
     # Output marking happens after source selection; SNAT gives Tailscale its own allowed source IP.
     subprocess.run(['sudo', 'nft', '-f', '-'], input=rules, text=True, check=True)
