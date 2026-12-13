@@ -141,7 +141,7 @@ class Doubao:
             if self.config.get("send"):
                 self._click_send(tab, on_still_disabled=lambda: self._retrigger_input(tab, text_prompt))
                 # Doubao can swap SSR <textarea> to TipTap mid-click, leaving the draft unsent.
-                self._retry_send_if_draft_retained(tab, previous, previous_failed, len(text_prompt))
+                self._retry_send_if_draft_retained(tab, previous, previous_failed, text_prompt)
             else:
                 editor.input(Keys.ENTER)
             deadline = time.monotonic() + self.config["timeout"]
@@ -184,7 +184,7 @@ class Doubao:
         deadline = started + page_timeout
         has_rich = prefer_rich and any("contenteditable" in selector for selector in selectors)
         # Doubao initially renders an unhydrated SSR <textarea> and swaps it to TipTap after JS loads.
-        textarea_after = started + min(10.0, page_timeout * 0.4) if has_rich else started
+        textarea_after = started + min(20.0, page_timeout * 0.7) if has_rich else started
         while time.monotonic() < deadline:
             allow_textarea = time.monotonic() >= textarea_after
             for selector in selectors:
@@ -236,10 +236,11 @@ class Doubao:
             time.sleep(0.25)
         raise RuntimeError("未找到新建聊天按钮，请更新 new_chat 选择器")
 
-    def _retry_send_if_draft_retained(self, tab, previous, previous_failed, prompt_length):
+    def _retry_send_if_draft_retained(self, tab, previous, previous_failed, text_prompt):
         from DrissionPage.common import Keys
         from DrissionPage.errors import ElementLostError, NoRectError
 
+        prompt_length = len(text_prompt)
         if prompt_length < 20:
             return
         if self._wait_until_submitted(tab, previous, previous_failed, prompt_length, 2.5):
@@ -258,6 +259,12 @@ class Doubao:
             except RuntimeError:
                 if self._is_submission_observed(tab, previous, previous_failed, prompt_length):
                     return
+                self._retrigger_input(tab, text_prompt)
+                try:
+                    self._click_send(tab, by_js=True if attempt >= 2 else None, timeout=2.0)
+                except RuntimeError:
+                    if self._is_submission_observed(tab, previous, previous_failed, prompt_length):
+                        return
             remaining = deadline - time.monotonic()
             if remaining <= 0 or self._wait_until_submitted(tab, previous, previous_failed, prompt_length, min(3.0, remaining)):
                 if self._is_submission_observed(tab, previous, previous_failed, prompt_length):
