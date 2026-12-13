@@ -41,7 +41,13 @@ def save_baseline():
         ipv6 = curl_trace(6)
     except RuntimeError:
         ipv6 = {}
-    STATE.write_text(json.dumps({'interface': route['dev'], 'dns': resolvers, 'ipv4': ipv4, 'ipv6': ipv6}))
+    resolv_path = Path('/etc/resolv.conf')
+    resolv_target = os.readlink(resolv_path) if resolv_path.is_symlink() else None
+    resolv_text = None if resolv_target else resolv_path.read_text()
+    STATE.write_text(json.dumps({
+        'interface': route['dev'], 'dns': resolvers, 'ipv4': ipv4, 'ipv6': ipv6,
+        'resolv_target': resolv_target, 'resolv_text': resolv_text,
+    }))
     STATE.chmod(0o600)
     with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as stream:
         stream.write('RUNNER_PUBLIC_IPV4=' + ipv4['ip'] + '\nRUNNER_PUBLIC_IPV6=' + ipv6.get('ip', '') + '\n')
@@ -102,9 +108,12 @@ def start_split():
     config = DIRECTORY / 'dnsmasq.conf'
     config.write_text('\n'.join(lines) + '\n')
     run('dnsmasq', '--conf-file=' + str(config))
-    run('resolvectl', 'dns', state['interface'], '127.0.0.1')
-    run('resolvectl', 'domain', state['interface'], '~.')
-    run('resolvectl', 'flush-caches')
+    # Bypass systemd-resolved so CNAME targets (e.g. wss*.doubao.com -> *.bytelb.net) are not
+    # re-queried separately to direct DNS and omitted from the nftset.
+    run('systemctl', 'stop', 'systemd-resolved', check=False)
+    run('rm', '-f', '/etc/resolv.conf')
+    subprocess.run(['sudo', 'tee', '/etc/resolv.conf'], input='nameserver 127.0.0.1\noptions edns0\n',
+                   text=True, stdout=subprocess.DEVNULL, check=True)
     run('mkdir', '-p', str(POLICY.parent))
     subprocess.run(['sudo', 'tee', str(POLICY)], input='{"DnsOverHttpsMode":"off"}\n', text=True,
                    stdout=subprocess.DEVNULL, check=True)
@@ -113,13 +122,19 @@ def start_split():
 
 def stop_split():
     run('tailscale', 'set', '--exit-node=', check=False)
-    if STATE.exists():
-        state = json.loads(STATE.read_text())
-        run('resolvectl', 'revert', state['interface'], check=False)
-        run('resolvectl', 'flush-caches', check=False)
     pid = DIRECTORY / 'dnsmasq.pid'
     if pid.exists():
         run('kill', '-TERM', str(int(pid.read_text().strip())), check=False)
+    if STATE.exists():
+        state = json.loads(STATE.read_text())
+        if state.get('resolv_target'):
+            run('ln', '-sfn', state['resolv_target'], '/etc/resolv.conf', check=False)
+        elif state.get('resolv_text'):
+            subprocess.run(['sudo', 'tee', '/etc/resolv.conf'], input=state['resolv_text'],
+                           text=True, stdout=subprocess.DEVNULL, check=False)
+        run('systemctl', 'start', 'systemd-resolved', check=False)
+        run('resolvectl', 'revert', state['interface'], check=False)
+        run('resolvectl', 'flush-caches', check=False)
     for family in ('-4', '-6'):
         for priority in ('5260', '5261', '5265', '5266'):
             run('ip', family, 'rule', 'del', 'pref', priority, check=False)
