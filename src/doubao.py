@@ -105,6 +105,7 @@ class Doubao:
         stable_since, last = time.monotonic(), ""
         while time.monotonic() < deadline:
             if self.config.get("failed") and tab.ele(self.config["failed"], timeout=0):
+                self.persist = False
                 raise LoginExpired("豆包发送失败，请检查网络出口或页面验证后再重试")
             answers = tab.eles(self.config["answer"], timeout=0)
             text = answers[-1].text if answers else ""

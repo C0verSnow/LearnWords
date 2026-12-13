@@ -1,10 +1,11 @@
 import argparse
 import io
+import json
 import os
+import re
 import tarfile
 import tempfile
 import time
-import json
 from urllib.parse import urlsplit
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import requests
 
 from scripts.tailscale_split import target_addresses
 from src.config import load_config, required_env
+from src.content import parse_content
 from src.doubao import Doubao
 from src.session import restore_profile, save_profile
 
@@ -43,17 +45,24 @@ def main():
             print("ini 和完整用户目录已加密保存至私有 Supabase。")
         else:
             started = time.monotonic()
-            browser.page.listen.start(("www.doubao.com", "accounts.doubao.com", "mssdk.bytedance.com"), method="POST")
+            browser.page.listen.start(("doubao.com", "bytedance.com", "zijieapi.com"), method="POST")
             browser.restore()
             print("Doubao login restore confirmed.", flush=True)
             browser.generate("approach")
             print(f"登录恢复及完整内容查询通过，用时 {time.monotonic() - started:.1f} 秒。")
-    except (TimeoutError, RuntimeError):
+    except (TimeoutError, RuntimeError) as error:
         from scripts.remote_login import snapshot, storage
 
+        browser.persist = False
+        page_state = snapshot(browser.page)
+        network = request_status(browser.page)
+        print("Probe failure summary: " + json.dumps(
+            safe_failure_summary(browser.page, page_state, network, config["doubao"], "approach", error),
+            ensure_ascii=False,
+        ), flush=True)
         storage("POST", "probe/doubao-diagnostic.json", {
-            "mode": os.getenv("SESSION_MODE", "profile"), **snapshot(browser.page),
-            "network": request_status(browser.page)})
+            "mode": os.getenv("SESSION_MODE", "profile"), **page_state,
+            "network": network})
         print("Probe failed; page diagnostic saved privately.", flush=True)
         raise
     finally:
@@ -116,9 +125,11 @@ def request_status(page):
         code = next((body[key] for key in ("code", "status_code", "statusCode", "error_code")
                      if isinstance(body.get(key), int)), None) if isinstance(body, dict) else None
         stream = str(body) if "completion" in urlsplit(packet.url).path else ""
+        stream_codes = sorted({int(match) for match in re.findall(r'"(?:error_code|status_code|code)"\s*:\s*(\d+)', stream)})
         results.append({"host": urlsplit(packet.url).hostname, "path": urlsplit(packet.url).path,
                         "network_failed": packet.is_failed,
                         "http_status": response.get("status"), "code": code,
+                        "stream_codes": stream_codes,
                         "stream_error": "STREAM_ERROR" in stream,
                         "rate_limited": "rate limited" in stream,
                         "error_710022004": "710022004" in stream,
@@ -130,6 +141,50 @@ def request_status(page):
                         "in_target_set": response.get("remoteIPAddress") in targets,
                         "send_gate": status_fields(body) if urlsplit(packet.url).path == "/im/message/send_rate_limit" else None})
     return {"completed": results, "inflight": pending}
+
+
+def safe_failure_summary(page, page_state, network, config, word, error):
+    body = page_state.get("notice") or ""
+    terms = (
+        "验证码", "验证失败", "操作频繁", "拖动", "滑块", "安全验证", "人机验证",
+        "发送失败", "重新生成", "网络异常", "网络错误", "请稍后重试", "访问过于频繁",
+        "请求过于频繁", "受区域限制", "当前地区暂不支持", "登录", "上限",
+    )
+    answers = page.eles(config["answer"], timeout=0)
+    last_text = answers[-1].text if answers else ""
+    parse_error = None
+    if last_text:
+        try:
+            parse_content(last_text, word)
+        except ValueError as exc:
+            parse_error = str(exc)
+    completed = [
+        {k: item[k] for k in (
+            "host", "path", "network_failed", "http_status", "code", "stream_codes",
+            "stream_error", "rate_limited", "error_710022004", "semantic_verification",
+            "error", "in_target_set", "send_gate",
+        ) if item.get(k) not in (None, False, [])}
+        for item in network.get("completed", [])
+        if any(token in (item.get("path") or "") for token in ("completion", "send", "verify", "captcha", "risk", "chat", "im"))
+        or item.get("network_failed")
+        or (item.get("http_status") or 200) >= 400
+        or item.get("stream_error")
+    ]
+    return {
+        "error_type": type(error).__name__,
+        "url_path": urlsplit(page_state.get("url") or "").path,
+        "authenticated": bool(page.ele(config["authenticated"], timeout=0)),
+        "failed_icon": bool(config.get("failed") and page.ele(config["failed"], timeout=0)),
+        "generating": bool(config.get("generating") and page.ele(config["generating"], timeout=0)),
+        "answer_count": len(answers),
+        "last_answer_len": len(last_text),
+        "parse_error": parse_error,
+        "editor_lengths": [e.get("textLength") for e in page_state.get("editors", []) if e.get("visible")],
+        "signals": {term: term in body for term in terms if term in body},
+        "frames": [frame.get("src") for frame in page_state.get("frames", []) if frame.get("displayed")],
+        "network_completed": completed,
+        "network_inflight": network.get("inflight", []),
+    }
 
 
 def status_fields(value):
