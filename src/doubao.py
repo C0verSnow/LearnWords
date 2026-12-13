@@ -23,6 +23,7 @@ class Doubao:
         self.config = config
         self.directory = Path(os.getenv("BROWSER_DIRECTORY", ".session/doubao-browser")).resolve()
         self.persist = False
+        self.last_diag = {}
         if profile is None and os.getenv("SESSION_MODE") == "profile":
             restore_profile(self.directory)
             profile, ini_path = self.directory / "profile", self.directory / "chrome.ini"
@@ -81,9 +82,17 @@ class Doubao:
             editor = self.find_chat_input(tab)
             previous = [ele.text for ele in tab.eles(self.config["answer"], timeout=0)]
             try:
+                self.last_diag = {
+                    "word": word,
+                    "editor_tag": editor.tag,
+                    "editor_testid": editor.attr("data-testid"),
+                    "editor_role": editor.attr("role"),
+                    "editor_contenteditable": editor.attr("contenteditable"),
+                    "editor_placeholder": editor.attr("placeholder"),
+                }
                 editor.click()
                 if editor.tag == "textarea":
-                    editor.run_js("this.select();")
+                    editor.run_js("this.focus(); this.select();")
                 else:
                     # DrissionPage's Ctrl+A clear can retain contenteditable drafts; select only this editor.
                     editor.run_js("""this.focus();
@@ -92,6 +101,9 @@ class Doubao:
                         selection.removeAllRanges(); selection.addRange(range);""")
                 tab.actions.type(Keys.BACKSPACE)
                 editor.input(prompt(word))
+                self.last_diag["input_len_after"] = len(
+                    (editor.value if editor.tag == "textarea" else editor.text) or ""
+                )
                 break
             except ElementLostError:
                 if attempt == 2:
@@ -180,6 +192,13 @@ class Doubao:
                     ready = (send_button.states.is_displayed
                              and send_button.states.is_enabled
                              and send_button.attr("aria-disabled") != "true")
+                    self.last_diag["send_button"] = {
+                        "displayed": send_button.states.is_displayed,
+                        "enabled": send_button.states.is_enabled,
+                        "disabled_attr": send_button.attr("disabled"),
+                        "aria_disabled": send_button.attr("aria-disabled"),
+                        "class": send_button.attr("class"),
+                    }
                     if ready and send_button.click(timeout=max(1, deadline - time.monotonic())):
                         return
                 except ElementLostError:

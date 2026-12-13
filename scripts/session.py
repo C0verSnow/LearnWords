@@ -60,7 +60,7 @@ def main():
         page_state = snapshot(browser.page)
         network = request_status(browser.page)
         print("Probe failure summary: " + json.dumps(
-            safe_failure_summary(browser.page, page_state, network, config["doubao"], "approach", error),
+            safe_failure_summary(browser.page, page_state, network, config["doubao"], "approach", error, browser.last_diag),
             ensure_ascii=False,
         ), flush=True)
         storage("POST", "probe/doubao-diagnostic.json", {
@@ -181,7 +181,7 @@ def request_status(page):
     return {"completed": results, "inflight": pending}
 
 
-def safe_failure_summary(page, page_state, network, config, word, error):
+def safe_failure_summary(page, page_state, network, config, word, error, last_diag=None):
     body = page_state.get("notice") or ""
     terms = (
         "验证码", "验证失败", "操作频繁", "拖动", "滑块", "安全验证", "人机验证",
@@ -196,6 +196,17 @@ def safe_failure_summary(page, page_state, network, config, word, error):
             parse_content(last_text, word)
         except ValueError as exc:
             parse_error = str(exc)
+    textareas = page.run_js("""
+        return [...document.querySelectorAll('textarea')].map(e => ({
+          testid: e.getAttribute('data-testid'),
+          placeholder: e.getAttribute('placeholder'),
+          disabled: e.disabled,
+          readonly: e.readOnly,
+          valueLength: (e.value || '').length,
+          visible: !!e.getClientRects().length,
+          focused: e === document.activeElement,
+        }));
+    """)
     completed = [
         {k: item[k] for k in (
             "host", "path", "network_failed", "http_status", "code", "stream_codes",
@@ -208,8 +219,11 @@ def safe_failure_summary(page, page_state, network, config, word, error):
         or (item.get("http_status") or 200) >= 400
         or item.get("stream_error")
     ]
+    from collections import Counter
+    inflight = Counter((x.get("host"), x.get("path"), x.get("completion")) for x in network.get("inflight", []))
     return {
         "error_type": type(error).__name__,
+        "error_msg": str(error),
         "url_path": urlsplit(page_state.get("url") or "").path,
         "authenticated": bool(page.ele(config["authenticated"], timeout=0)),
         "failed_icon": bool(config.get("failed") and page.ele(config["failed"], timeout=0)),
@@ -218,10 +232,12 @@ def safe_failure_summary(page, page_state, network, config, word, error):
         "last_answer_len": len(last_text),
         "parse_error": parse_error,
         "editor_lengths": [e.get("textLength") for e in page_state.get("editors", []) if e.get("visible")],
+        "textareas": textareas,
+        "last_diag": last_diag or {},
         "signals": {term: term in body for term in terms if term in body},
         "frames": [frame.get("src") for frame in page_state.get("frames", []) if frame.get("displayed")],
         "network_completed": completed,
-        "network_inflight": network.get("inflight", []),
+        "network_inflight": [{"host": k[0], "path": k[1], "completion": k[2], "count": v} for k, v in inflight.items()],
     }
 
 
