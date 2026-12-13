@@ -244,19 +244,31 @@ class Doubao:
             return
         if self._wait_until_submitted(tab, previous, previous_failed, prompt_length, 2.5):
             return
-        self.last_diag["send_retried_after_swap"] = True
-        self._click_send(tab)
-        if self._wait_until_submitted(tab, previous, previous_failed, prompt_length, 3.0):
-            return
-        self.last_diag["send_retried_with_enter"] = True
-        try:
-            editor = self.find_chat_input(tab, prefer_rich=False)
-            editor.click()
-            tab.actions.type(Keys.ENTER)
-        except (ElementLostError, ChatInputUnavailable):
-            pass
-        if self._wait_until_submitted(tab, previous, previous_failed, prompt_length, 3.0):
-            return
+        budget = max(8.5, float(self.config.get("page_timeout", 30)))
+        deadline = time.monotonic() + max(6.0, budget - 2.5)
+        attempt = 0
+        while time.monotonic() < deadline:
+            attempt += 1
+            self.last_diag["send_retried_after_swap"] = True
+            self.last_diag["send_retry_attempts"] = attempt
+            self._click_send(tab, by_js=True if attempt >= 2 else None)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or self._wait_until_submitted(tab, previous, previous_failed, prompt_length, min(3.0, remaining)):
+                if self._is_submission_observed(tab, previous, previous_failed, prompt_length):
+                    return
+                break
+            self.last_diag["send_retried_with_enter"] = True
+            try:
+                editor = self.find_chat_input(tab, prefer_rich=False)
+                editor.click()
+                tab.actions.type(Keys.ENTER)
+            except (ElementLostError, ChatInputUnavailable):
+                pass
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or self._wait_until_submitted(tab, previous, previous_failed, prompt_length, min(3.0, remaining)):
+                if self._is_submission_observed(tab, previous, previous_failed, prompt_length):
+                    return
+                break
         raise SendFailed("豆包消息未提交（草稿仍滞留在输入框中），请重试")
 
     def _wait_until_submitted(self, tab, previous, previous_failed, prompt_length, timeout):
@@ -375,7 +387,7 @@ class Doubao:
         except ElementLostError:
             pass
 
-    def _click_send(self, tab, on_still_disabled=None):
+    def _click_send(self, tab, on_still_disabled=None, *, by_js=None):
         from DrissionPage.errors import ElementLostError
 
         page_timeout = self.config.get("page_timeout", 30)
@@ -401,7 +413,7 @@ class Doubao:
                         "data_disabled": send_button.attr("data-disabled"),
                         "class": send_button.attr("class"),
                     }
-                    if ready and send_button.click(timeout=min(2, max(0.5, deadline - time.monotonic()))):
+                    if ready and send_button.click(by_js=by_js, timeout=min(2, max(0.5, deadline - time.monotonic()))):
                         return
                 except ElementLostError:
                     pass

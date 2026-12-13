@@ -171,6 +171,20 @@ def safe_failure_summary(page, page_state, network, config, word, error, last_di
           focused: e === document.activeElement,
         }));
     """)
+    send_probe = page.run_js("""
+        const btn = document.querySelector('[data-testid="chat_input_send_button"]');
+        if (!btn) return null;
+        const r = btn.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return {
+          readyState: document.readyState,
+          dialogs: document.querySelectorAll('[role="dialog"]').length,
+          rect: {x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height)},
+          hitTag: hit ? hit.tagName.toLowerCase() : null,
+          hitTestid: hit ? hit.getAttribute('data-testid') : null,
+          hitInsideBtn: !!(hit && (hit === btn || btn.contains(hit))),
+        };
+    """)
     completed = [
         {k: item[k] for k in (
             "host", "path", "network_failed", "http_status", "code", "stream_codes",
@@ -196,6 +210,7 @@ def safe_failure_summary(page, page_state, network, config, word, error, last_di
         "parse_error": parse_error,
         "editor_lengths": [e.get("textLength") for e in page_state.get("editors", []) if e.get("visible")],
         "textareas": textareas,
+        "send_probe": send_probe,
         "last_diag": last_diag or {},
         "signals": {term: term in body for term in terms if term in body},
         "frames": [frame.get("src") for frame in page_state.get("frames", []) if frame.get("displayed")],
