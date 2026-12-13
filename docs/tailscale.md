@@ -100,7 +100,7 @@ bash scripts/docker-login.sh
 | GitHub、Supabase、PyPI、其他地址 | Runner 原始 DNS | Runner 原出口 |
 | Tailscale 自身连接 | 官方 underlay 标记及路由 | Runner 原出口 |
 
-官方 Exit Node 并不原生支持域名规则。`.github/actions/tailscale-doubao` 先记录原网卡、DNS 和公网出口，再连接 Tailnet、安装普通流量查 main 的规则，最后选择已有 Exit Node，避免安装过程短暂切换普通出口；仅在本次 Runner 安装 `dnsmasq-base` 与 `nftables`。dnsmasq 监听回环地址，把目标解析结果写入预建的 IPv4/IPv6 nft 集合。Chrome 管理策略关闭 DoH，确保使用系统 DNS；未设置 HTTP/SOCKS 代理。
+官方 Exit Node 并不原生支持域名规则。`.github/actions/tailscale-doubao` 先记录原网卡、DNS、`/etc/resolv.conf` 链接与公网出口，再连接 Tailnet、安装普通流量查 main 的规则，最后选择已有 Exit Node，避免安装过程短暂切换普通出口；仅在本次 Runner 安装 `dnsmasq-base` 与 `nftables`。dnsmasq 监听回环地址，把目标解析结果写入预建的 IPv4/IPv6 nft 集合；分流期间临时停止 `systemd-resolved` 并令 `/etc/resolv.conf` 直指 `127.0.0.1`，防止 `systemd-resolved` 二次追查 CNAME 目标（例如 `wss*.doubao.com -> *.bytelb.net`、`www.doubao.com -> *.cdnbuild.net`）落入 Runner 直连 DNS 漏进 nft 集合。Chrome 管理策略关闭 DoH 且禁用 QUIC，确保使用系统 DNS 与受 MSS 钳制的 TCP；未设置 HTTP/SOCKS 代理。
 
 `inet learnwords` 的 output route 链给集合内地址打 `0x100` 标记，大陆 DNS 查询同样打标；postrouting 仅对这些出 TUN 的包做 masquerade，避免 output 改路由后保留原始网卡源地址。另在 postrouting 对 TUN 的 TCP SYN 按实际路由 MTU 限制 MSS；真实诊断发现改路由后 SYN 仍为 1460，超过 Tailscale 1280 MTU，豆包 TLS 握手超时。Tailscale 自身的 `0x80000/0xff0000` 标记优先保留。策略规则在官方 underlay 规则之后、默认 Tailscale 规则之前：5260 为目标标记查表 52，5261 保留 overlay 路由，5265 查原 main 表，5266 终止没有原生路由的流量，避免普通 IPv6 意外使用大陆出口。集合随任务结束清空，不维护静态 CDN IP 表。
 
