@@ -19,7 +19,7 @@ OpenWrt `192.168.1.1` 已有 OpenClash。2026-11-11 按用户要求取消服务�
 7. 手动运行 **Tests**，只在远端执行测试。随后运行 **Probe browser access and session**，先选择 `network`，确认 TUN、IPv4/IPv6、DNS、实际出口及豆包 HTTP。
 8. 对现有未加密对象，只运行一次 Probe 的 `migrate`。它读取旧 `doubao-profile.tar.gz`，加密到独立对象，下载解密回读比对；不会打开浏览器，也不会重新发送短信。
 9. 运行 Probe 的 `session`：新 Runner 解密完整用户目录，启动有头 Chrome，核对 Chrome 出口、登录、发送一次 approach 并解析完整内容。关闭后经 Runner 原出口加密保存更新。应再用一个新 Runner 复验。
-10. 只有会话确实失效时才运行 **Login Doubao session**。`login_id` 使用 UUID，不含手机号或验证码。通过已有私有 Supabase 单次指令通道填写页面，同一浏览器等待人工操作，成功后先关闭 Chrome，再加密保存完整目录。遇站点本人验证，先完成验证，不能把登录页能打开算作登录成功。
+10. 只有会话确实失效时才重新登录。**推荐方式**是在本机执行 `bash scripts/docker-login.sh`（详见下文“本机 Docker 扫码恢复登录态”），打开 `http://127.0.0.1:3000` 在 Linux Chromium 容器里直接扫码，脚本检测登录态有效后自动正常停止容器、加密打包 `chrome.ini` 与完整用户目录并上传私有 Supabase，同时清理本机明文临时目录。远端 **Login Doubao session** 仍保留作为备用通道（`login_id` 使用 UUID，通过私有 Supabase 单次指令交互）。遇站点本人验证，先完成验证，不能把登录页能打开算作登录成功。
 11. 真实 Probe 通过后，用 **Make cards** 制作一个词，核对 Release ZIP/APKG/manifest 与音频。Telegram 仍按既有 Vercel 入口使用相同工作流；Anki 客户端导入由用户另机验收。
 
 工作流均为手动入口；以后增加 `schedule` 时应沿用同一并发组和私有配置。当前没有自动定时发送豆包请求。
@@ -54,6 +54,23 @@ Telegram、GitHub 发布凭据沿用 README 配置。生产 Secrets 不注入不
 Ubuntu 版本固定为 24.04，Chrome 由镜像提供，版本升级仍可能影响 profile。`--password-store=basic` 避免依赖跨 Runner 的桌面密钥服务，但运行目录在 Runner 上仍含敏感数据，必须依靠隔离环境、加密备份及清理。不能保证复制目录一定能恢复登录，应以新 Runner 的真实结果为准。
 
 按用户要求使用 `--no-sandbox`；它会关闭 Chrome 浏览器沙箱，降低浏览器隔离强度，仅在受信任的一次性 Runner 运行。Xvfb 提供虚拟显示，Chrome 始终 `headless=False`。
+
+## 本机 Docker 扫码恢复登录态
+
+当远端制卡或 Probe 确认豆包登录失效时，使用仓库内置的本机 Docker 登录脚本实时扫码恢复，避免远端 Actions 截图转传导致的二维码过期问题。实现借鉴 [C0verSnow/TGMusic](https://github.com/C0verSnow/TGMusic/tree/main/scripts) 与 [linuxserver/docker-chromium](https://github.com/linuxserver/docker-chromium)。
+
+1. 启动本机 Docker 运行时（OrbStack 或 Docker Desktop），确认已安装 `infisical` CLI 且仓库 `.env`（或通过 `--env-file` 指定的 `.env`）包含 Infisical 配置（默认读取 `/learnwords/github-actions` 路径下的 `BROWSER_PROFILE_KEY`、`SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY` 等）。
+2. 在仓库根目录执行：
+
+```bash
+bash scripts/docker-login.sh
+```
+
+可选参数：`--port 3000`（本地 Web 界面端口，默认 3000，仅绑定 `127.0.0.1`）、`--env-file <path>`（指定 `.env` 路径）、`--timeout 1800`（等待扫码超时秒数）、`--upload-only`（上传中断时直接重试打包上传，不重开浏览器）。
+
+3. 终端提示界面就绪后，在浏览器打开 `http://127.0.0.1:3000`（无访问密码），用「豆包 App」或「飞书 App」直接扫描实时二维码并在手机端确认。
+4. 观察容器命中 `config.yaml` 的 `authenticated` 选择器并等待 3 秒落盘后，宿主脚本自动执行 `docker compose stop browser` 并校验容器已正常退出（非 `Running` 且退出码非 `137`），再通过 `src/session.py` 将 `configs/dp.ini`（保存为 `chrome.ini`）与完整 Chromium User Data 目录按原有 AES-256-GCM 格式加密上传至私有 Supabase `browser-sessions/doubao-profile.tar.gz.enc`，随后自动删除本机 `.session/docker-login/browser-config` 明文目录，仅保留 `0600` 权限的加密副本 `.session/docker-login/doubao-profile.latest.enc`。
+5. 上传完成后，在 GitHub Actions 手动运行 **Probe browser access and session**（`target=session`）验证全新 Ubuntu Runner 能否解密恢复登录态并完成一次真实豆包查询。
 
 ## 常见故障
 
