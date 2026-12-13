@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import tarfile
 import tempfile
 import time
@@ -35,6 +36,7 @@ def main():
     browser = Doubao(config["doubao"],
                      profile=directory / "profile" if args.action == "capture" else None,
                      ini_path=directory / "chrome.ini" if args.action == "capture" else None)
+    ws_events = []
     try:
         if args.action == "capture":
             browser.page.get(config["doubao"]["url"])
@@ -47,11 +49,17 @@ def main():
         else:
             started = time.monotonic()
             browser.page.listen.start(("doubao.com", "bytedance.com", "zijieapi.com"), method="POST")
+            ws_events = attach_ws_observer(browser.page)
             browser.restore()
             print("Doubao login restore confirmed.", flush=True)
             browser.generate("approach")
             editor_tag = browser.last_diag.get("editor_tag") or "unknown"
-            print(f"登录恢复及完整内容查询通过，用时 {time.monotonic() - started:.1f} 秒（编辑器：{editor_tag}）。")
+            dns_direct, dns_tun = parse_dnsmasq_queries()
+            print(f"登录恢复及完整内容查询通过，用时 {time.monotonic() - started:.1f} 秒（编辑器：{editor_tag}）。", flush=True)
+            print("Probe DNS/WS summary: " + json.dumps(
+                {"dns_direct": dns_direct, "dns_tun": dns_tun, "ws_events": ws_events[-20:]},
+                ensure_ascii=False,
+            ), flush=True)
     except (TimeoutError, RuntimeError) as error:
         from scripts.remote_login import snapshot, storage
 
@@ -59,7 +67,8 @@ def main():
         page_state = snapshot(browser.page)
         network = request_status(browser.page)
         print("Probe failure summary: " + json.dumps(
-            safe_failure_summary(browser.page, page_state, network, config["doubao"], "approach", error, browser.last_diag),
+            safe_failure_summary(browser.page, page_state, network, config["doubao"], "approach", error,
+                                 browser.last_diag, ws_events if args.action == "probe" else None),
             ensure_ascii=False,
         ), flush=True)
         storage("POST", "probe/doubao-diagnostic.json", {
@@ -145,7 +154,7 @@ def request_status(page):
     return {"completed": results, "inflight": pending}
 
 
-def safe_failure_summary(page, page_state, network, config, word, error, last_diag=None):
+def safe_failure_summary(page, page_state, network, config, word, error, last_diag=None, ws_events=None):
     body = page_state.get("notice") or ""
     terms = (
         "验证码", "验证失败", "操作频繁", "拖动", "滑块", "安全验证", "人机验证",
@@ -198,6 +207,7 @@ def safe_failure_summary(page, page_state, network, config, word, error, last_di
         or item.get("stream_error")
     ]
     inflight = Counter((x.get("host"), x.get("path"), x.get("completion")) for x in network.get("inflight", []))
+    dns_direct, dns_tun = parse_dnsmasq_queries()
     return {
         "error_type": type(error).__name__,
         "error_msg": str(error),
@@ -214,9 +224,69 @@ def safe_failure_summary(page, page_state, network, config, word, error, last_di
         "last_diag": last_diag or {},
         "signals": {term: term in body for term in terms if term in body},
         "frames": [frame.get("src") for frame in page_state.get("frames", []) if frame.get("displayed")],
+        "dns_direct": dns_direct,
+        "dns_tun": dns_tun,
+        "ws_events": (ws_events or [])[-20:],
         "network_completed": completed[-40:],
         "network_inflight": [{"host": k[0], "path": k[1], "completion": k[2], "count": v} for k, v in inflight.items()],
     }
+
+
+def attach_ws_observer(page):
+    events, urls = [], {}
+
+    def on_created(**kwargs):
+        url = kwargs.get("url") or ""
+        parts = urlsplit(url)
+        urls[kwargs.get("requestId")] = (parts.hostname, parts.path)
+        events.append({"event": "created", "host": parts.hostname, "path": parts.path})
+
+    def on_response(**kwargs):
+        host, path = urls.get(kwargs.get("requestId"), (None, None))
+        status = (kwargs.get("response") or {}).get("status")
+        events.append({"event": "handshake", "host": host, "path": path, "status": status})
+
+    def on_error(**kwargs):
+        host, path = urls.get(kwargs.get("requestId"), (None, None))
+        events.append({"event": "error", "host": host, "path": path, "error": kwargs.get("errorMessage")})
+
+    def on_closed(**kwargs):
+        host, path = urls.get(kwargs.get("requestId"), (None, None))
+        events.append({"event": "closed", "host": host, "path": path})
+
+    try:
+        page._enable_domain("Network")
+        page._set_callback("Network.webSocketCreated", on_created)
+        page._set_callback("Network.webSocketHandshakeResponseReceived", on_response)
+        page._set_callback("Network.webSocketFrameError", on_error)
+        page._set_callback("Network.webSocketClosed", on_closed)
+    except Exception:
+        pass
+    return events
+
+
+def parse_dnsmasq_queries():
+    log_path = Path(".session/network/dnsmasq.log")
+    if not log_path.exists():
+        return [], []
+    try:
+        result = subprocess.run(["sudo", "cat", str(log_path)], capture_output=True, text=True, timeout=10)
+        if result.returncode != 0:
+            return [], []
+        content = result.stdout
+    except Exception:
+        return [], []
+    direct, tun = set(), set()
+    for line in content.splitlines():
+        match = re.search(r"forwarded (\S+) to (\S+)", line)
+        if not match:
+            continue
+        domain, upstream = match.group(1), match.group(2)
+        if upstream in ("114.114.114.114", "223.5.5.5"):
+            tun.add(domain)
+        else:
+            direct.add(domain)
+    return sorted(direct), sorted(tun)
 
 
 def status_fields(value):

@@ -248,10 +248,16 @@ class Doubao:
         deadline = time.monotonic() + max(6.0, budget - 2.5)
         attempt = 0
         while time.monotonic() < deadline:
+            if self._is_submission_observed(tab, previous, previous_failed, prompt_length):
+                return
             attempt += 1
             self.last_diag["send_retried_after_swap"] = True
             self.last_diag["send_retry_attempts"] = attempt
-            self._click_send(tab, by_js=True if attempt >= 2 else None)
+            try:
+                self._click_send(tab, by_js=True if attempt >= 2 else None, timeout=2.0)
+            except RuntimeError:
+                if self._is_submission_observed(tab, previous, previous_failed, prompt_length):
+                    return
             remaining = deadline - time.monotonic()
             if remaining <= 0 or self._wait_until_submitted(tab, previous, previous_failed, prompt_length, min(3.0, remaining)):
                 if self._is_submission_observed(tab, previous, previous_failed, prompt_length):
@@ -387,10 +393,10 @@ class Doubao:
         except ElementLostError:
             pass
 
-    def _click_send(self, tab, on_still_disabled=None, *, by_js=None):
+    def _click_send(self, tab, on_still_disabled=None, *, by_js=None, timeout=None):
         from DrissionPage.errors import ElementLostError
 
-        page_timeout = self.config.get("page_timeout", 30)
+        page_timeout = self.config.get("page_timeout", 30) if timeout is None else timeout
         started = time.monotonic()
         deadline = started + page_timeout
         next_nudge = started + 5.0

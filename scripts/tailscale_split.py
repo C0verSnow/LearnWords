@@ -92,7 +92,7 @@ def start_split():
     run('tailscale', 'set', '--exit-node=' + required_env('TS_EXIT_NODE'), '--exit-node-allow-lan-access=false')
     domains = domain_names()
     lines = ['port=53', 'listen-address=127.0.0.1', 'bind-interfaces', 'no-resolv', 'user=root', 'group=root',
-             'cache-size=1000', 'all-servers', 'pid-file=' + str(DIRECTORY / 'dnsmasq.pid'),
+             'cache-size=1000', 'all-servers', 'log-queries', 'pid-file=' + str(DIRECTORY / 'dnsmasq.pid'),
              'log-facility=' + str(DIRECTORY / 'dnsmasq.log')]
     lines.extend('server=' + resolver for resolver in state['dns'])
     for domain in domains:
