@@ -20,9 +20,13 @@
 
 - [1795666690] 遇到的问题是页面刚打开或刷新时前端还在渲染，直接点按钮会报节点丢失或未找到，随后超时；同时日志无条件打印“已处理”，让人误以为失败的词也成功了。通用解决步骤：先等页面加载完成并多等 1 秒让渲染稳定，确认按钮不是禁用状态再点，节点丢失时在当前步里重找一次；日志里把“已制卡”和“已跳过”分开写清楚并带上累计成功/失败数。
 
+## 问题6及解决模板：远端截图传二维码容易过期，且网页改版外层容器导致已登录被误判
+
+- [1797143476] 遇到的问题有两个：一是用远端 Actions 截图再转传二维码，一来一回几分钟二维码就过期；二是豆包新版侧边栏去掉了外层 `[data-sidebar-footer-account-menu]` 属性，就算档案恢复登录成功，旧选择器还是会报“登录未确认”。通用解决步骤：扫码登录改用本机 Docker 跑 Linux Chromium（`bash scripts/docker-login.sh`，打开 `http://127.0.0.1:3000` 实时扫码，确认登录后先正常停整个容器再加密上传）；遇到“登录未确认”时先看私有诊断截图和控件列表，如果头像 `data-testid="chat_header_avatar_button"` 已经出现而登录按钮消失，说明是外层选择器过严，优先放宽到稳定的内部 `data-testid` 并用远端 Probe 实测验证。
+
 ## 想做：
 
-- [1796644992] 推送分支、开 PR 并跑通远端 Tests，通过后合并 PR 并关闭 Issue #17。
+- [1797143476] 推送 `feature/issue-19-docker-login` 分支，在远端跑通 `probe-session.yml`（`target=session`）与 `tests.yml`，确认全部绿灯后整理 `tasklist.md`、提 PR 合并并关闭 Issue #19。
 
 ## 做完：
 
@@ -38,11 +42,14 @@
 - [1795666690] 改好 config.yaml（timeout 延到 180 秒，加 page_timeout 30 秒和 render_settle 1 秒）、src/doubao.py（等页面加载稳定、节点丢失重找、发送前等按钮可用）和 src/main.py（日志区分“已制卡”和“已跳过”），并补了测试和 README、设计文档。
 - [1796644895] 同步 LearnWords 到本地并切到 feature/issue-17-etymology-rules，和用户确认两个关键点：保留原有 6 字段并追加可选的词根词源、同根家族两字段，Anki 模型升为 v2 兼容旧缓存；音标继续沿用现有 eSpeak NG 英美音标与发音。
 - [1796644992] 改完 src/content.py（追加可选 Etymology 和 WordFamily、更新大白话+词根词源+同根家族+记忆小梗提示词、兼容旧 6 字段缓存）、src/anki.py（升级 LearnWord v2 模型避免和旧 v1 字段数冲突）、templates/back.html（条件显示词根与词源和同根家族、记忆提示改记忆小梗），并补完 tests/test_cards.py、README.md 和 docs/design.md。
+- [1797143476] 克隆 LearnWords 到本地并切出 `feature/issue-19-docker-login`；先清理远端临时 `login/49f81262-1540-4e5f-97c8-7ae39664d878/` 控制对象，在 GitHub 检索比较 `linuxserver/docker-chromium`、`SeleniumHQ/docker-selenium` 并参考 `C0verSnow/TGMusic` 实现本机 Docker Linux Chromium 扫码登录与自动加密上传脚本。
+- [1797143476] 启动本机 OrbStack 并运行 `scripts/docker_login.py`，用户在 `http://127.0.0.1:3000` 实时扫码完成豆包登录；脚本自动校验容器正常停止、将 `chrome.ini` 与完整 Chromium 目录（212 个文件）AES-GCM 加密（1,483,535 字节）上传至私有 Supabase 并清理本机明文目录。
+- [1797143476] 触发 `main` 分支 `probe-session.yml`（49076446190）后查看私有诊断，确认 Docker 档案已在新 Ubuntu Runner 成功恢复登录（历史对话和账号头像均已渲染），定位到旧 `authenticated` 选择器外层 `[data-sidebar-footer-account-menu]` 在豆包新版侧边栏缺失，已改为 `css:[data-testid="chat_header_avatar_button"]` 并补完测试与文档。
 
 ## 没做：
 
-- [1796644992] 按仓库约定未执行本地构建、编译或本地测试，全部交由远端 GitHub Actions Tests 验证。
+- [1797143476] 按仓库约定未执行本地构建、编译或本地测试，全部交由远端 GitHub Actions `probe-session.yml` 与 `tests.yml` 验证。
 
 ## 在做：
 
-- [1796644992] 提交代码、开 PR 并等待远端 Tests 通过。
+- [1797143476] 推送分支到远端并跑通 `probe-session.yml`（`target=session`）与 `tests.yml`。

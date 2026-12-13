@@ -220,3 +220,19 @@ LearnWords 沿用 DrissionPage，在原规则后按顺序检查五组备用候�
 - 提示词明确要求全程使用大白话、避免学术黑话，将 `MemoryTip` 升级为接地气的记忆小梗；同时明确 `Etymology` 和 `WordFamily` 按词条实际情况填写，对没有清晰词根或同根词的词条允许留空 `""`，绝不硬编，也不让豆包返回音标或音频。
 - `parse_content` 对原有 6 个字段保持非空字符串校验，对 2 个可选字段允许缺省、`None` 或空字符串并统一归一化为 `""`（仅在传入非字符串类型时报错），从而完全兼容仓库内既有 `docs/explanations/*.json` 旧缓存。
 - `src/anki.py` 将模型升级为 `LearnWord v2`（`MODEL_ID = 1794210803`，GUID 命名空间 `LearnWord-v2`，牌组仍沿用 `DECK_ID = 1794210802` 的 `LearnWord`），避免导入 Anki 时与旧 11 字段 `LearnWord v1` 模型字段数冲突。`templates/back.html` 使用 Anki 原生 Mustache 条件区块 `{{#Etymology}}...{{/Etymology}}` 和 `{{#WordFamily}}...{{/WordFamily}}`，有内容才展示对应小节。不引入新依赖。
+
+## Issue #19 本机 Docker 扫码登录恢复与 `authenticated` 选择器适配
+
+- **现象与根因**：[失败制卡 49071100624](https://github.com/C0verSnow/LearnWords/actions/runs/49071100624) 报 `豆包登录未确认，请重新登录并检查 authenticated 选择器`。使用远端 `login-session.yml` 截图转传二维码存在二维码快速过期问题；用户明确要求改用「本机 Docker 启动 Linux Chromium 实时扫码 -> 停容器后加密上传」方案。扫码上传新档案后，在 `main` 分支跑 [Probe 49076446190](https://github.com/C0verSnow/LearnWords/actions/runs/49076446190) 的私有诊断证实：Docker 收集的加密档案已在全新 Ubuntu 24.04 Runner 成功恢复登录（侧边栏完整显示历史对话和当前账号，且 `data-testid="chat_header_avatar_button"` 头像可见、`to_login_button` 消失），但豆包新版侧边栏移除了外层 `[data-sidebar-footer-account-menu]` 容器属性，导致旧选择器 `css:[data-sidebar-footer-account-menu] [data-testid="chat_header_avatar_button"]` 误判为未登录。
+- **GitHub 开源检索与比较（2026-12-13）**：
+
+| 候选项目 | 维护与许可 | 实现思路与依赖 | 取舍与采用方式 |
+| --- | --- | --- | --- |
+| [linuxserver/docker-chromium](https://github.com/linuxserver/docker-chromium) | 419 stars，2026-12-05 提交，GPL-3.0；[issue #80](https://github.com/linuxserver/docker-chromium/issues/80) 有成员回复 | 预构建 Linux Chromium + Selkies/Web GUI（端口 3000），支持 `PUID/PGID` 与 `/config` 持久化用户目录，跨 arm64/amd64 | 采用固定 SHA-256 摘要镜像，仅绑定 `127.0.0.1:3000`，以 `--password-store=basic` 启动；不把会话写入镜像 |
+| [SeleniumHQ/docker-selenium](https://github.com/SeleniumHQ/docker-selenium) | 8,664 stars，2026-12-13 提交，Apache-2.0（仓库含复合许可声明） | Selenium Grid + VNC/noVNC 浏览器容器，绑定 WebDriver/Selenium 运行时 | 本仓库基于 DrissionPage + CDP，不引入 Selenium 驱动层 |
+| [C0verSnow/TGMusic](https://github.com/C0verSnow/TGMusic/tree/main/scripts) | 同组织已验证模板（[docker_login.py](https://github.com/C0verSnow/TGMusic/blob/main/scripts/docker_login.py)、[docker_session.py](https://github.com/C0verSnow/TGMusic/blob/main/scripts/docker_session.py)） | `browser` + `observer` + `uploader` 三阶段 Compose 编排，宿主校验容器正常停止（非 `Running` 且退出码非 `137`）后再加密上传 | 借鉴架构并适配 LearnWords 的 Infisical `/learnwords/github-actions`、`config.yaml` 选择器与 `src/session.py` 的 AES-256-GCM + Supabase Storage 归档格式，不改动现有存储后端 |
+
+- **改动要点**：
+  1. `config.yaml` 将 `authenticated` 更新为 `css:[data-testid="chat_header_avatar_button"]`，兼容豆包新旧侧边栏布局（未登录页面实测 0 命中，登录页面稳定命中）。
+  2. `src/session.py` 为 `save_profile` 增加可选 `profile_dir`、`ini_path`、`encrypted_copy` 参数并新增 `check_profile_storage`，保持原有 tar.gz + AES-256-GCM + `PROFILE_AAD` 归档结构与排除规则完全不变。
+  3. 新增 `docker-compose.login.yml`、`scripts/docker-login.sh`、`scripts/docker_login.py`、`scripts/docker_session.py`、`scripts/docker-entrypoint.sh`，并补齐 `tests/test_docker_login.py` 远端回归测试。

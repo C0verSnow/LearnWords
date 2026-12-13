@@ -34,7 +34,7 @@ Telegram、Vercel Webhook 和私有 Supabase 已配置。当前恢复豆包，Gi
 1. 合并 PR 后，在 Actions 的 **Tests** 中确认远端测试通过。制卡工作流保留手动入口，没有每日定时器。
 2. 默认词表在 `docs/words/vocabulary.txt`，已将原来的 5 个示例词替换为用户指定的 [雅思词表](https://github.com/LynnShaw/vocabulary_for_ielts/blob/4bf8da4c12fca6a9508f99dd71d7157495173882/word_list.csv)：3632 条记录按原顺序去重后为 3592 个词条，含 9 个短语。该文件由 `python -m scripts.import_vocabulary` 生成，不手改；来源、重新导入方式及已有交付记录的处理见 [词表说明](docs/words/README.md)。
 3. 按 [会话实验](docs/session-research.md) 人工登录并测试新的浏览器进程；根据真实页面更新 `config.yaml` 的选择器。当前选择器已在真实页面核对，网站改版后仍需重新检查。
-4. 在 Supabase 建立私有 Storage bucket `browser-sessions`。JSON 模式使用 `doubao.json`；`profile` 模式使用 `doubao-profile.tar.gz.enc`，由远端 **Login Doubao session** 登录成功并关闭 Chrome 后加密保存 ini 和完整用户目录。不用建业务表；不能只上传 ini，或直接搬用 macOS 的 Chrome 目录。
+4. 在 Supabase 建立私有 Storage bucket `browser-sessions`。JSON 模式使用 `doubao.json`；`profile` 模式使用 `doubao-profile.tar.gz.enc`，推荐在本机运行 `bash scripts/docker-login.sh` 启动预构建 Linux Chromium 容器实时扫码登录，容器正常停止后自动加密保存 `chrome.ini` 与完整用户目录（远端 **Login Doubao session** 保留作备用）。不用建业务表；不能只上传 ini，或直接搬用 macOS 的 Chrome 目录。
 5. 配置下表的 Actions secrets/variables，手动执行 **Probe browser access and session**。确认 Ubuntu Runner 可以恢复登录并发出查询后，先手动运行 **Make cards**，数量填 `1`。
 6. 导入生成的 APKG，检查字段、英美发音和自动播放。确认后再部署 Webhook。
 7. 用 BotFather 创建 Telegram Bot；在 Vercel 导入本仓库，Framework 选 Other，根目录为仓库根目录，不设置前端构建命令。入口为 `api/telegram.py`，使用 Python 3.12。
@@ -97,7 +97,7 @@ output/<task>/                APKG、ZIP、音频和清单，不进 Git
 - 每个词默认先试一次，失败后自动再试两次。`config.yaml` 的 `attempts` 可设为 1–3，表示总尝试次数。
 - 找输入框时优先匹配现有聊天容器内的富文本框，再按 `config.yaml` 的 `input_fallbacks` 查找。备用规则支持聊天标识直接挂在编辑器上、带聊天标识的文本框、带角色标识的富文本框、TipTap 编辑器和带发消息提示的文本框。所有规则共用 `page_timeout`（默认 30 秒），每轮查找跳过隐藏或禁用的控件，并在页面加载、刷新或新建对话后等待渲染稳定（`render_settle`，默认 1 秒）。
 - 已确认登录但找不到输入框时，脚本会记录原因，重新打开豆包入口、检查登录，再为同一个词开新对话。用完重试仍失败时，任务清单会保留该词的失败原因，日志会明确输出“已跳过”及当前成功/失败计数，再处理下一个词。登录未确认、页面明确提示限制或豆包明确拒绝发送时，立即停止后续豆包请求。
-- 输入提示词后，发送按钮会等待启用且无 `aria-disabled="true"` 后再点击（最多等待 `page_timeout`，默认 30 秒；等待回答超时 `timeout` 默认 180 秒）；按钮未就绪时明确提示“消息未发送”，不再把点击失败误报成回答超时。`authenticated` 是页面登录控件的选择器，登录未确认时先用 **Probe browser access and session** 检查实际页面，不能只凭提示认定档案已经失效。
+- 输入提示词后，发送按钮会等待启用且无 `aria-disabled="true"` 后再点击（最多等待 `page_timeout`，默认 30 秒；等待回答超时 `timeout` 默认 180 秒）；按钮未就绪时明确提示“消息未发送”，不再把点击失败误报成回答超时。`authenticated` 是页面登录控件的选择器，登录未确认时先用 **Probe browser access and session** 检查实际页面，确认会话失效后在本机执行 `bash scripts/docker-login.sh`（详见 [部署指南](docs/tailscale.md#本机-docker-扫码恢复登录态)）打开 `http://127.0.0.1:3000` 扫码恢复并自动加密上传，最后再用 Probe 复验。
 - 已保存的解释会被复用，发音重新生成，卡片 GUID 仅由系统版本与单词决定。模型和牌组 ID 固定，重导入时须核对 Anki 的更新选项。
 - 如果 Release 已公开但最终记录未提交，原任务重跑会按打包检查点补写交付记录，保持已发布单词清单，不扩大这次卡包的成功数量。
 - 在 Actions 重跑失败任务，或手动运行 **Make cards**，填写原 `request_id`，即可复用原选词清单。已发布任务重跑会反馈原链接，并从对应 Release 取回原 APKG 补发，不重新制卡或重建 Release；可能重复收到已成功发送的 APKG。

@@ -17,4 +17,4 @@ doubao:
   generating: 'css:[data-testid="chat_stop_button"]'
   failed: 'css:[data-testid="message_box_failed_icon"]'
   new_chat: 'xpath://div[@role="button"][starts-with(normalize-space(.), "新对话")]'
-  authenticated: 'css:[data-sidebar-footer-account-menu] [data-testid="chat_header_avatar_button"]'
+  authenticated: 'css:[data-testid="chat_header_avatar_button"]'
