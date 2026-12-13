@@ -175,13 +175,21 @@ class Doubao:
             if owned_listener and tab.listen.listening:
                 tab.listen.stop()
 
-    def find_chat_input(self, tab):
+    def find_chat_input(self, tab, *, prefer_rich=True):
         from DrissionPage.errors import ElementLostError
 
         selectors = [self.config["input"], *self.config.get("input_fallbacks", [])]
-        deadline = time.monotonic() + self.config.get("page_timeout", 30)
+        page_timeout = self.config.get("page_timeout", 30)
+        started = time.monotonic()
+        deadline = started + page_timeout
+        has_rich = prefer_rich and any("contenteditable" in selector for selector in selectors)
+        # Doubao initially renders an unhydrated SSR <textarea> and swaps it to TipTap after JS loads.
+        textarea_after = started + min(10.0, page_timeout * 0.4) if has_rich else started
         while time.monotonic() < deadline:
+            allow_textarea = time.monotonic() >= textarea_after
             for selector in selectors:
+                if not allow_textarea and "textarea" in selector:
+                    continue
                 for editor in tab.eles(selector, timeout=0):
                     try:
                         if editor.states.has_rect and editor.states.is_displayed and editor.states.is_enabled:
@@ -229,21 +237,54 @@ class Doubao:
         raise RuntimeError("未找到新建聊天按钮，请更新 new_chat 选择器")
 
     def _retry_send_if_draft_retained(self, tab, previous, previous_failed, prompt_length):
+        from DrissionPage.common import Keys
+        from DrissionPage.errors import ElementLostError
+
         if prompt_length < 20:
             return
-        deadline = time.monotonic() + 2.5
-        while time.monotonic() < deadline:
-            if self._visible_count(tab, self.config.get("failed")) > previous_failed:
-                return
-            if self._visible_count(tab, self.config.get("generating")) > 0:
-                return
-            if len(tab.eles(self.config["answer"], timeout=0)) > len(previous):
-                return
-            if self._current_input_length(tab) < int(prompt_length * 0.8):
-                return
-            time.sleep(0.25)
+        if self._wait_until_submitted(tab, previous, previous_failed, prompt_length, 2.5):
+            return
         self.last_diag["send_retried_after_swap"] = True
         self._click_send(tab)
+        if self._wait_until_submitted(tab, previous, previous_failed, prompt_length, 3.0):
+            return
+        self.last_diag["send_retried_with_enter"] = True
+        try:
+            editor = self.find_chat_input(tab, prefer_rich=False)
+            editor.click()
+            tab.actions.type(Keys.ENTER)
+        except (ElementLostError, ChatInputUnavailable):
+            pass
+        if self._wait_until_submitted(tab, previous, previous_failed, prompt_length, 3.0):
+            return
+        raise SendFailed("豆包消息未提交（草稿仍滞留在输入框中），请重试")
+
+    def _wait_until_submitted(self, tab, previous, previous_failed, prompt_length, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self._is_submission_observed(tab, previous, previous_failed, prompt_length):
+                return True
+            time.sleep(0.25)
+        return self._is_submission_observed(tab, previous, previous_failed, prompt_length)
+
+    def _is_submission_observed(self, tab, previous, previous_failed, prompt_length):
+        from DrissionPage.errors import ElementLostError
+
+        if self._visible_count(tab, self.config.get("failed")) > previous_failed:
+            return True
+        if self._visible_count(tab, self.config.get("generating")) > 0:
+            return True
+        answers = tab.eles(self.config["answer"], timeout=0)
+        if len(answers) > len(previous):
+            return True
+        for ele in answers:
+            try:
+                text = ele.text or ""
+            except ElementLostError:
+                continue
+            if text and text not in previous:
+                return True
+        return self._current_input_length(tab) < int(prompt_length * 0.8)
 
     def _visible_count(self, tab, selector):
         from DrissionPage.errors import ElementLostError
@@ -305,7 +346,7 @@ class Doubao:
         from DrissionPage.errors import ElementLostError
 
         try:
-            editor = self.find_chat_input(tab)
+            editor = self.find_chat_input(tab, prefer_rich=False)
             editor.click()
             content = (editor.value if editor.tag == "textarea" else editor.text) or ""
             if len(content.strip()) < int(len(text_prompt) * 0.8):

@@ -127,6 +127,29 @@ class BrowserPage(BaseHTTPRequestHandler):
                 "    return;\n"
                 "  }\n",
             )
+        if self.path == "/ssr-to-tiptap":
+            page = page.replace(
+                '<div id="editor" contenteditable="true"><p><br></p></div>',
+                '<div id="editor-host"><textarea id="editor" data-testid="chat_input_input"></textarea></div>',
+            )
+            page = page.replace(
+                "</script>",
+                "setTimeout(() => {"
+                "  document.querySelector('#editor-host').innerHTML = "
+                "'<div id=\"editor\" class=\"tiptap ProseMirror\" contenteditable=\"true\"><p><br></p></div>';"
+                "}, 1200);"
+                "</script>",
+            )
+        if self.path == "/stuck-draft":
+            page = page.replace(
+                '<div id="editor" contenteditable="true"><p><br></p></div>',
+                '<div id="editor" class="tiptap ProseMirror" contenteditable="true"><p><br></p></div>',
+            )
+            page = page.replace(
+                "document.querySelector('#send').onclick = () => {",
+                "document.querySelector('#send').onclick = () => { return; };\n"
+                "const unusedSend = () => {",
+            )
         if self.path == "/missing-editor":
             self.server.editor_visits += 1
             if self.server.editor_visits <= self.server.missing_editor_visits:
@@ -197,7 +220,7 @@ class BrowserTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         base_url = f"http://127.0.0.1:{server.server_port}/editor/"
         config = load_config()["doubao"]
-        config.update(url=base_url + "nested", timeout=10, send="css:#send", answer="css:#answer",
+        config.update(url=base_url + "nested", timeout=10, page_timeout=5, send="css:#send", answer="css:#answer",
                       authenticated="css:#account", new_chat="css:#new",
                       generating="css:#not-generating", failed="css:#failed")
         with tempfile.TemporaryDirectory() as directory, \
@@ -415,6 +438,7 @@ class BrowserTests(unittest.TestCase):
         config.update(
             url=f"http://127.0.0.1:{server.server_port}/late-hydrate", timeout=20,
             page_timeout=15, render_settle=0.1,
+            input="css:#editor", input_fallbacks=[],
             send="css:#send", answer="css:#answer",
             authenticated="css:#account", new_chat="css:#new",
             generating="css:#not-generating", failed="css:#failed",
@@ -426,6 +450,40 @@ class BrowserTests(unittest.TestCase):
                 browser.restore()
                 self.assertEqual(browser.generate("approach")["Word"], "approach")
                 self.assertTrue(browser.last_diag.get("input_retriggered"))
+            finally:
+                browser.close()
+
+    def test_ssr_textarea_waits_for_tiptap_and_stuck_draft_fails_fast(self):
+        from src.doubao import SendFailed
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), BrowserPage)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        config = load_config()["doubao"]
+        config.update(
+            url=f"http://127.0.0.1:{server.server_port}/ssr-to-tiptap", timeout=60,
+            page_timeout=10, render_settle=0.1,
+            send="css:#send", answer="css:#answer",
+            authenticated="css:#account", new_chat="css:#new",
+            generating="css:#not-generating", failed="css:#failed",
+        )
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"SESSION_MODE": "none", "BROWSER_DIRECTORY": directory}):
+            browser = Doubao(config)
+            try:
+                browser.restore()
+                self.assertEqual(browser.generate("approach")["Word"], "approach")
+                self.assertEqual(browser.last_diag.get("editor_tag"), "div")
+                browser.page.get(f"http://127.0.0.1:{server.server_port}/stuck-draft")
+                started = time.monotonic()
+                with self.assertRaisesRegex(SendFailed, "草稿仍滞留"):
+                    browser.generate("approach")
+                self.assertLess(time.monotonic() - started, 25)
+                self.assertTrue(browser.last_diag.get("send_retried_after_swap"))
+                self.assertTrue(browser.last_diag.get("send_retried_with_enter"))
             finally:
                 browser.close()
 

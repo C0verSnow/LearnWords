@@ -50,7 +50,8 @@ def main():
             browser.restore()
             print("Doubao login restore confirmed.", flush=True)
             browser.generate("approach")
-            print(f"登录恢复及完整内容查询通过，用时 {time.monotonic() - started:.1f} 秒。")
+            editor_tag = browser.last_diag.get("editor_tag") or "unknown"
+            print(f"登录恢复及完整内容查询通过，用时 {time.monotonic() - started:.1f} 秒（编辑器：{editor_tag}）。")
     except (TimeoutError, RuntimeError) as error:
         from scripts.remote_login import snapshot, storage
 
