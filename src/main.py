@@ -111,6 +111,7 @@ def generate_cards(manifest, config, output, manifest_path):
     cards = []
     browser = None
     browser_ready = False
+    needs_reopen = False
     generated_via_browser = False
     attempts = config["attempts"]
     try:
@@ -122,13 +123,14 @@ def generate_cards(manifest, config, output, manifest_path):
                     if cached is None:
                         if browser is None:
                             browser = Doubao(config["doubao"])
-                        reopen = browser_ready and attempt > 1
+                        reopen = browser_ready and (attempt > 1 or needs_reopen)
                         if not browser_ready:
                             browser.restore()
                             browser_ready = True
                         content = browser.generate(word, reopen=reopen)
                         write_json(content_path, content)
                         generated_via_browser = True
+                        needs_reopen = False
                     else:
                         content = parse_content(json.dumps(cached), word)
                     card = {**content, **pronunciation(word, output / "media")}
@@ -139,13 +141,15 @@ def generate_cards(manifest, config, output, manifest_path):
                 except LoginExpired as error:
                     for pending in manifest["selected"][index:]:
                         manifest["failed"][pending] = str(error)
+                    detail = _format_browser_diag(browser)
                     print(
-                        f"{word} 触发登录或风控限制：{error}；停止后续单词"
+                        f"{word} 触发登录或风控限制：{error}{detail}；停止后续单词"
                         f"（已制卡 {len(manifest['succeeded'])}，失败 {len(manifest['failed'])}）。",
                         flush=True,
                     )
                     return cards
                 except Exception as error:
+                    needs_reopen = True
                     reason = str(error) if isinstance(error, (ChatInputUnavailable, SendFailed)) else type(error).__name__
                     detail = _format_browser_diag(browser)
                     if attempt == attempts:

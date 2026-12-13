@@ -75,6 +75,7 @@ class Doubao:
         self.persist = mode == "profile"
 
     def generate(self, word, *, reopen=False):
+        self.last_diag = {"word": word}
         if reopen:
             url = self.config["url"]
             if self.page.url == url:
@@ -100,9 +101,15 @@ class Doubao:
         try:
             for attempt in range(3):
                 editor = self.find_chat_input(tab)
-                previous = [ele.text for ele in tab.eles(self.config["answer"], timeout=0)]
-                previous_failed = len(tab.eles(self.config["failed"], timeout=0)) if self.config.get("failed") else 0
                 try:
+                    previous = [ele.text for ele in tab.eles(self.config["answer"], timeout=0)]
+                    previous_failed = self._visible_count(tab, self.config.get("failed"))
+                    editor.click()
+                    if editor.tag == "textarea":
+                        time.sleep(0.2)
+                        if not editor.run_js("return this.isConnected"):
+                            editor = self.find_chat_input(tab)
+                            editor.click()
                     self.last_diag = {
                         "word": word,
                         "editor_tag": editor.tag,
@@ -111,7 +118,6 @@ class Doubao:
                         "editor_contenteditable": editor.attr("contenteditable"),
                         "editor_placeholder": editor.attr("placeholder"),
                     }
-                    editor.click()
                     if editor.tag == "textarea":
                         editor.run_js("this.focus(); this.select();")
                     else:
@@ -133,7 +139,7 @@ class Doubao:
             if owned_listener:
                 tab.listen.clear()
             if self.config.get("send"):
-                self._click_send(tab)
+                self._click_send(tab, on_still_disabled=lambda: self._retrigger_input(tab, text_prompt))
                 # Doubao can swap SSR <textarea> to TipTap mid-click, leaving the draft unsent.
                 self._retry_send_if_draft_retained(tab, previous, previous_failed, len(text_prompt))
             else:
@@ -141,7 +147,7 @@ class Doubao:
             deadline = time.monotonic() + self.config["timeout"]
             stable_since, last = time.monotonic(), ""
             while time.monotonic() < deadline:
-                if self.config.get("failed") and len(tab.eles(self.config["failed"], timeout=0)) > previous_failed:
+                if self._visible_count(tab, self.config.get("failed")) > previous_failed:
                     rejection = self._detect_rejection_reason(tab, owned_listener)
                     self.last_diag["failed_icon"] = True
                     self.last_diag["rejection"] = rejection
@@ -157,7 +163,7 @@ class Doubao:
                     continue
                 if text != last:
                     stable_since, last = time.monotonic(), text
-                busy = tab.ele(self.config["generating"], timeout=0)
+                busy = self._visible_count(tab, self.config.get("generating")) > 0
                 if text and text not in previous and not busy and time.monotonic() - stable_since >= 4:
                     try:
                         return parse_content(text, word)
@@ -202,17 +208,24 @@ class Doubao:
         from DrissionPage.errors import ElementLostError
 
         page_timeout = self.config.get("page_timeout", 30)
+        had_answers = any((ele.text or "").strip() for ele in tab.eles(self.config["answer"], timeout=0))
         deadline = time.monotonic() + page_timeout
         while time.monotonic() < deadline:
             remaining = max(0.5, deadline - time.monotonic())
-            new_chat = tab.ele(self.config["new_chat"], timeout=remaining)
-            if not new_chat:
-                break
-            try:
-                new_chat.click()
-                return
-            except ElementLostError:
-                time.sleep(0.25)
+            new_chat = tab.ele(self.config["new_chat"], timeout=min(2, remaining))
+            if new_chat:
+                try:
+                    if new_chat.states.is_displayed and new_chat.click(timeout=min(2, remaining)):
+                        if had_answers:
+                            clear_deadline = time.monotonic() + 3
+                            while time.monotonic() < clear_deadline:
+                                if not any((ele.text or "").strip() for ele in tab.eles(self.config["answer"], timeout=0)):
+                                    break
+                                time.sleep(0.2)
+                        return
+                except ElementLostError:
+                    pass
+            time.sleep(0.25)
         raise RuntimeError("未找到新建聊天按钮，请更新 new_chat 选择器")
 
     def _retry_send_if_draft_retained(self, tab, previous, previous_failed, prompt_length):
@@ -220,9 +233,9 @@ class Doubao:
             return
         deadline = time.monotonic() + 2.5
         while time.monotonic() < deadline:
-            if self.config.get("failed") and len(tab.eles(self.config["failed"], timeout=0)) > previous_failed:
+            if self._visible_count(tab, self.config.get("failed")) > previous_failed:
                 return
-            if tab.ele(self.config["generating"], timeout=0):
+            if self._visible_count(tab, self.config.get("generating")) > 0:
                 return
             if len(tab.eles(self.config["answer"], timeout=0)) > len(previous):
                 return
@@ -231,6 +244,20 @@ class Doubao:
             time.sleep(0.25)
         self.last_diag["send_retried_after_swap"] = True
         self._click_send(tab)
+
+    def _visible_count(self, tab, selector):
+        from DrissionPage.errors import ElementLostError
+
+        if not selector:
+            return 0
+        count = 0
+        for ele in tab.eles(selector, timeout=0):
+            try:
+                if ele.states.is_displayed:
+                    count += 1
+            except ElementLostError:
+                continue
+        return count
 
     def _detect_rejection_reason(self, tab, owned_listener):
         if not tab.ele(self.config["authenticated"], timeout=0):
@@ -262,55 +289,103 @@ class Doubao:
         from DrissionPage.errors import ElementLostError
 
         selectors = [self.config["input"], *self.config.get("input_fallbacks", [])]
+        max_len = 0
         for selector in selectors:
             for editor in tab.eles(selector, timeout=0):
                 try:
                     if editor.states.has_rect and editor.states.is_displayed and editor.states.is_enabled:
                         content = editor.value if editor.tag == "textarea" else editor.text
-                        return len((content or "").strip())
+                        max_len = max(max_len, len((content or "").strip()))
                 except ElementLostError:
                     continue
-        return 0
+        return max_len
 
-    def _click_send(self, tab):
+    def _retrigger_input(self, tab, text_prompt):
+        from DrissionPage.common import Keys
+        from DrissionPage.errors import ElementLostError
+
+        try:
+            editor = self.find_chat_input(tab)
+            editor.click()
+            content = (editor.value if editor.tag == "textarea" else editor.text) or ""
+            if len(content.strip()) < int(len(text_prompt) * 0.8):
+                if editor.tag == "textarea":
+                    editor.run_js("this.focus(); this.select();")
+                else:
+                    editor.run_js("""this.focus();
+                        const range = document.createRange(); range.selectNodeContents(this);
+                        const selection = window.getSelection();
+                        selection.removeAllRanges(); selection.addRange(range);""")
+                tab.actions.type(Keys.BACKSPACE)
+                editor.input(text_prompt)
+            else:
+                # Wake React's newly hydrated onChange handler after pre-hydration SSR input.
+                if editor.tag == "textarea":
+                    editor.run_js("this.focus(); this.setSelectionRange(this.value.length, this.value.length);")
+                else:
+                    editor.run_js("""this.focus();
+                        const range = document.createRange(); range.selectNodeContents(this);
+                        range.collapse(false);
+                        const selection = window.getSelection();
+                        selection.removeAllRanges(); selection.addRange(range);""")
+                tab.actions.type(Keys.SPACE)
+                tab.actions.type(Keys.BACKSPACE)
+            self.last_diag["input_retriggered"] = True
+        except ElementLostError:
+            pass
+
+    def _click_send(self, tab, on_still_disabled=None):
         from DrissionPage.errors import ElementLostError
 
         page_timeout = self.config.get("page_timeout", 30)
-        deadline = time.monotonic() + page_timeout
+        started = time.monotonic()
+        deadline = started + page_timeout
+        next_nudge = started + 5.0
+        nudges = 0
         found = False
         while time.monotonic() < deadline:
-            send_button = tab.ele(self.config["send"], timeout=0)
-            if send_button:
+            for send_button in tab.eles(self.config["send"], timeout=0):
                 found = True
                 try:
-                    ready = (send_button.states.is_displayed
+                    ready = (send_button.states.has_rect
+                             and send_button.states.is_displayed
                              and send_button.states.is_enabled
-                             and send_button.attr("aria-disabled") != "true")
+                             and send_button.attr("aria-disabled") != "true"
+                             and send_button.attr("data-disabled") != "true")
                     self.last_diag["send_button"] = {
                         "displayed": send_button.states.is_displayed,
                         "enabled": send_button.states.is_enabled,
                         "disabled_attr": send_button.attr("disabled"),
                         "aria_disabled": send_button.attr("aria-disabled"),
+                        "data_disabled": send_button.attr("data-disabled"),
                         "class": send_button.attr("class"),
                     }
-                    if ready and send_button.click(timeout=max(1, deadline - time.monotonic())):
+                    if ready and send_button.click(timeout=min(2, max(0.5, deadline - time.monotonic()))):
                         return
                 except ElementLostError:
                     pass
+            if found and on_still_disabled and nudges < 2 and time.monotonic() >= next_nudge:
+                on_still_disabled()
+                nudges += 1
+                next_nudge = time.monotonic() + 6.0
             time.sleep(0.25)
         if not found:
             raise RuntimeError("未找到发送按钮，请更新 send 选择器")
         raise RuntimeError("豆包发送按钮未就绪，消息未发送，请稍后重跑任务")
 
     def check_login(self):
+        self._check_block_messages()
+        if not self.page.ele(self.config["authenticated"], timeout=self.config.get("page_timeout", 30)):
+            self._check_block_messages()
+            self.persist = False
+            raise LoginExpired("豆包登录未确认，请重新登录并检查 authenticated 选择器")
+
+    def _check_block_messages(self):
         body = self.page.ele("tag:body").text
         for message in ("受区域限制", "当前地区暂不支持", "访问过于频繁"):
             if message in body:
                 self.persist = False
                 raise LoginExpired("豆包页面提示：" + message)
-        if not self.page.ele(self.config["authenticated"], timeout=self.config.get("page_timeout", 30)):
-            self.persist = False
-            raise LoginExpired("豆包登录未确认，请重新登录并检查 authenticated 选择器")
 
     def close(self):
         self.page.quit()

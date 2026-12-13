@@ -69,6 +69,7 @@ jobs:
           exit-node: ${{ env.TS_EXIT_NODE }}
       - name: Generate, checkpoint, publish and notify
         env:
+          SESSION_MODE: ${{ env.SESSION_MODE || 'profile' }}
           COUNT: ${{ inputs.count }}
           MODE: ${{ inputs.mode }}
           REQUEST_ID: ${{ inputs.request_id || format('run-{0}', github.run_id) }}

@@ -86,6 +86,29 @@ class BrowserPage(BaseHTTPRequestHandler):
                     "fetch('/im/message/send_rate_limit', {method: 'POST'}).then(() => {"
                     "document.querySelector('#answer').innerHTML = '<span id=failed>发送失败</span>';"
                     "});")
+        if self.path == "/stale-failed":
+            page = page.replace(
+                '<div id="account">test account</div>',
+                '<div id="account">test account</div><span id="failed">历史失败图标</span>',
+            )
+        if self.path == "/late-hydrate":
+            page = page.replace(
+                '<div id="editor" contenteditable="true"><p><br></p></div><button id="send">send</button>',
+                '<textarea id="editor" data-testid="chat_input_input"></textarea><button id="send" disabled aria-disabled="true">send</button>',
+            )
+            page = page.replace(
+                "document.querySelector('#editor').oninput = () => {",
+                "document.querySelector('#editor').oninput = null;\n"
+                "setTimeout(() => {\n"
+                "  document.querySelector('#editor').addEventListener('input', event => {\n"
+                "    const send = document.querySelector('#send');\n"
+                "    const hasText = (event.target.value || '').trim().length > 0;\n"
+                "    send.disabled = !hasText;\n"
+                "    send.setAttribute('aria-disabled', hasText ? 'false' : 'true');\n"
+                "  });\n"
+                "}, 2500);\n"
+                "const unusedOnInput = () => {",
+            )
         if self.path == "/swap-on-send":
             page = page.replace(
                 '<div id="editor" contenteditable="true"><p><br></p></div>',
@@ -345,6 +368,64 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(browser.generate("approach")["Word"], "approach")
                 self.assertEqual(browser.page.run_js("return window.sendClicks"), 2)
                 self.assertTrue(browser.last_diag.get("send_retried_after_swap"))
+            finally:
+                browser.close()
+
+    def test_stale_failed_icon_baseline_and_external_listener_rejection(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), BrowserPage)
+        server.rejections = 0
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        config = load_config()["doubao"]
+        config.update(
+            url=f"http://127.0.0.1:{server.server_port}/stale-failed", timeout=15,
+            page_timeout=10, render_settle=0.1,
+            input="css:#editor", send="css:#send", answer="css:#answer",
+            authenticated="css:#account", new_chat="css:#new",
+            generating="css:#not-generating", failed="css:#failed",
+        )
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"SESSION_MODE": "none", "BROWSER_DIRECTORY": directory}):
+            browser = Doubao(config)
+            try:
+                browser.restore()
+                # Pre-existing failed icon from earlier history must not abort a fresh valid answer.
+                self.assertEqual(browser.generate("approach")["Word"], "approach")
+                # External listener (as in scripts/session.py) must still detect 710022004 without draining queue.
+                browser.page.listen.start(True)
+                browser.page.get(f"http://127.0.0.1:{server.server_port}/rejected")
+                from src.doubao import LoginExpired
+                with self.assertRaisesRegex(LoginExpired, "710022004"):
+                    browser.generate("approach")
+                self.assertGreater(browser.page.listen._caught.qsize(), 0)
+            finally:
+                browser.close()
+
+    def test_late_hydrated_textarea_retriggers_input_to_enable_send(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), BrowserPage)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        config = load_config()["doubao"]
+        config.update(
+            url=f"http://127.0.0.1:{server.server_port}/late-hydrate", timeout=20,
+            page_timeout=15, render_settle=0.1,
+            send="css:#send", answer="css:#answer",
+            authenticated="css:#account", new_chat="css:#new",
+            generating="css:#not-generating", failed="css:#failed",
+        )
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, {"SESSION_MODE": "none", "BROWSER_DIRECTORY": directory}):
+            browser = Doubao(config)
+            try:
+                browser.restore()
+                self.assertEqual(browser.generate("approach")["Word"], "approach")
+                self.assertTrue(browser.last_diag.get("input_retriggered"))
             finally:
                 browser.close()
 
