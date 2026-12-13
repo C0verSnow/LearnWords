@@ -21,7 +21,7 @@ from src.session import restore_profile, save_profile
 def main():
     config = load_config()
     parser = argparse.ArgumentParser(description="人工登录与会话恢复实验，不输出凭据")
-    parser.add_argument("action", choices=("capture", "probe", "migrate", "domains"))
+    parser.add_argument("action", choices=("capture", "probe", "migrate", "domains", "diagnostic"))
     parser.add_argument("--profile", help="包含 ini 和完整用户目录的独立实验目录")
     args = parser.parse_args()
     if args.action == "migrate":
@@ -29,6 +29,9 @@ def main():
         return
     if args.action == "domains":
         inspect_page_domains(config["doubao"])
+        return
+    if args.action == "diagnostic":
+        inspect_saved_diagnostic()
         return
     directory = Path(args.profile or ".session/doubao-browser")
     browser = Doubao(config["doubao"],
@@ -68,6 +71,41 @@ def main():
     finally:
         if browser is not None:
             browser.close()
+
+
+def inspect_saved_diagnostic():
+    from collections import Counter
+    from scripts.remote_login import storage
+
+    data = storage("GET", "probe/doubao-diagnostic.json")
+    if not data:
+        print("No saved probe/doubao-diagnostic.json found.", flush=True)
+        return
+    controls = [
+        {k: c.get(k) for k in ("tag", "testid", "role", "checked", "class")}
+        for c in data.get("controls", [])
+        if any(token in (c.get("testid") or "") + " " + (c.get("class") or "")
+               for token in ("chat", "input", "send", "login", "avatar", "fail", "stop", "message", "verify", "captcha", "modal"))
+    ]
+    fields = [
+        {k: f.get(k) for k in ("type", "placeholder", "class", "value_length")}
+        for f in data.get("fields", [])
+    ]
+    network = data.get("network") or {}
+    inflight = Counter((x.get("host"), x.get("path"), x.get("completion")) for x in network.get("inflight", []))
+    out = {
+        "mode": data.get("mode"),
+        "url": data.get("url"),
+        "signals": data.get("signals"),
+        "frames": data.get("frames"),
+        "editors": data.get("editors"),
+        "fields": fields,
+        "controls": controls[:60],
+        "network_completed_count": len(network.get("completed", [])),
+        "network_completed": network.get("completed", [])[:80],
+        "network_inflight_summary": [{"host": k[0], "path": k[1], "completion": k[2], "count": v} for k, v in inflight.items()],
+    }
+    print("SAVED_DIAGNOSTIC " + json.dumps(out, ensure_ascii=False), flush=True)
 
 
 def inspect_page_domains(config):
