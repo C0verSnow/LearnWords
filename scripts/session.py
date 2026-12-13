@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import tarfile
 import tempfile
 import time
@@ -248,6 +249,8 @@ def safe_failure_summary(page, page_state, network, config, word, error, last_di
         "generating": bool(config.get("generating") and page.ele(config["generating"], timeout=0)),
         "answer_count": len(answers),
         "last_answer_len": len(last_text),
+        "last_answer_is_prompt": last_text.startswith("请为英语单词 "),
+        "last_answer_has_json_brace": "{" in last_text and "}" in last_text,
         "parse_error": parse_error,
         "editor_lengths": [e.get("textLength") for e in page_state.get("editors", []) if e.get("visible")],
         "textareas": textareas,
@@ -265,10 +268,15 @@ def safe_failure_summary(page, page_state, network, config, word, error, last_di
 
 def parse_dnsmasq_queries():
     log_path = Path(".session/network/dnsmasq.log")
-    if not log_path.is_file():
+    try:
+        result = subprocess.run(["sudo", "cat", str(log_path)], capture_output=True, text=True, timeout=10)
+        if result.returncode != 0:
+            return [], []
+        content = result.stdout
+    except Exception:
         return [], []
     direct, tun = set(), set()
-    for line in log_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+    for line in content.splitlines():
         match = re.search(r"forwarded (\S+) to (\S+)", line)
         if not match:
             continue
