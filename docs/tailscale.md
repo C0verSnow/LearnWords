@@ -81,13 +81,13 @@ bash scripts/docker-login.sh
 | 找不到出口或未选中 | 确认服务器在线、广播和后台批准均完成，TS_EXIT_NODE 填 Tailscale IPv4 |
 | 没有 tailscale0 | 使用 Linux 内核 TUN，检查工作流 tailscaled-args，不改成 userspace-networking |
 | IP 与服务器不一致 / 地区不是 CN | 停止豆包访问；检查选中出口、上游 OpenClash、DNS 与宽带动态公网地址 |
-| IPv6 不通 | 目标 AAAA 同样进入 TUN 集合，不从 Runner 绕过；大陆服务器无公网 IPv6 时由浏览器回退可达 IPv4。普通流量只使用 Runner 原有 IPv6，原来没有就保持不可达 |
+| IPv6 不通 | 目标 AAAA 同样进入 TUN 集合，不从 Runner 绕过；大陆服务器无公网 IPv6（`TS_EXPECTED_IPV6` 为空）时由 Runner 本地 `lw_v6_reject` 立即返回 `addr-unreachable` 促成毫秒级 IPv4 回退。普通流量只使用 Runner 原有 IPv6，原来没有就保持不可达 |
 | DNS 返回 198.18.x.x | 通常是上游 fake-IP；检查服务器是否仍被 DNS 劫持，不能直接将假地址当真实网站 IP |
 | 出口 CN 但豆包不能用 | 继续检查网页状态、区域限制提示、登录和单次真实查询；IP 地区不是可用性保证 |
 | 解密失败 | 核对密钥及对象名，不重建密钥覆盖已有配置，不自动改读明文对象 |
 | profile 下载 400/404 | 确认已执行显式 migrate，或已完成一次新 Login；不要把旧 gzip 对象直接改名为 .enc |
 | 登录未确认 | 保存私有诊断，核对实际页面；确实失效才重新登录，不连续发短信 |
-| 返回发送失败 / 710022004 | 停止剩余单词和自动重试，检查账号验证与网站提示，不能用重复查询验收 |
+| 返回发送失败 / 710022004 | 若检测到登录失效、页面验证/频控提示、`send_rate_limit` 限流或 `710022004`/`STREAM_ERROR`/`semantic_reasoning`，立即停止剩余单词且不覆盖档案；若无上述风控信号仅单次偶发失败，按当前词重试上限自动重试 |
 | GitHub/Supabase 下载超时 | 这些域名保持 Runner 出口；检查原始 DNS、直连预检与存储状态，收尾仍清理分流规则 |
 
 ## 当前 TUN 分流规则

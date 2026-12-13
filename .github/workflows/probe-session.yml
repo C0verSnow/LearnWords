@@ -6,7 +6,7 @@ on:
       target:
         description: Check network, inspect public domains, restore and query, or encrypt legacy profile
         type: choice
-        options: [session, network, migrate, domains, diagnostic]
+        options: [session, network, migrate, domains]
         default: session
       session_mode:
         description: Session restore experiment (empty uses repository variable)
@@ -39,17 +39,12 @@ jobs:
           python -m pip install -r requirements-worker.txt
           echo "CHROME_PATH=$(command -v google-chrome)" >> "$GITHUB_ENV"
       - name: Check virtual display for headed Chrome
-        if: inputs.target != 'diagnostic'
         run: command -v xvfb-run
       - uses: ./.github/actions/tailscale-doubao
-        if: inputs.target != 'diagnostic'
         with:
           client-id: ${{ env.TS_OAUTH_CLIENT_ID }}
           client-secret: ${{ env.TS_OAUTH_SECRET }}
           exit-node: ${{ env.TS_EXIT_NODE }}
-      - name: Inspect saved Probe diagnostic without opening Chrome
-        if: inputs.target == 'diagnostic'
-        run: python -m scripts.session diagnostic
       - name: Encrypt the legacy profile without opening Chrome
         if: inputs.target == 'migrate'
         run: python -m scripts.session migrate

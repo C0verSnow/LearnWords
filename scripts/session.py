@@ -3,10 +3,10 @@ import io
 import json
 import os
 import re
-import subprocess
 import tarfile
 import tempfile
 import time
+from collections import Counter
 from urllib.parse import urlsplit
 from pathlib import Path
 
@@ -22,7 +22,7 @@ from src.session import restore_profile, save_profile
 def main():
     config = load_config()
     parser = argparse.ArgumentParser(description="人工登录与会话恢复实验，不输出凭据")
-    parser.add_argument("action", choices=("capture", "probe", "migrate", "domains", "diagnostic"))
+    parser.add_argument("action", choices=("capture", "probe", "migrate", "domains"))
     parser.add_argument("--profile", help="包含 ini 和完整用户目录的独立实验目录")
     args = parser.parse_args()
     if args.action == "migrate":
@@ -30,9 +30,6 @@ def main():
         return
     if args.action == "domains":
         inspect_page_domains(config["doubao"])
-        return
-    if args.action == "diagnostic":
-        inspect_saved_diagnostic()
         return
     directory = Path(args.profile or ".session/doubao-browser")
     browser = Doubao(config["doubao"],
@@ -49,7 +46,7 @@ def main():
             print("ini 和完整用户目录已加密保存至私有 Supabase。")
         else:
             started = time.monotonic()
-            browser.page.listen.start(True)
+            browser.page.listen.start(("doubao.com", "bytedance.com", "zijieapi.com"), method="POST")
             browser.restore()
             print("Doubao login restore confirmed.", flush=True)
             browser.generate("approach")
@@ -72,41 +69,6 @@ def main():
     finally:
         if browser is not None:
             browser.close()
-
-
-def inspect_saved_diagnostic():
-    from collections import Counter
-    from scripts.remote_login import storage
-
-    data = storage("GET", "probe/doubao-diagnostic.json")
-    if not data:
-        print("No saved probe/doubao-diagnostic.json found.", flush=True)
-        return
-    controls = [
-        {k: c.get(k) for k in ("tag", "testid", "role", "checked", "class")}
-        for c in data.get("controls", [])
-        if any(token in (c.get("testid") or "") + " " + (c.get("class") or "")
-               for token in ("chat", "input", "send", "login", "avatar", "fail", "stop", "message", "verify", "captcha", "modal"))
-    ]
-    fields = [
-        {k: f.get(k) for k in ("type", "placeholder", "class", "value_length")}
-        for f in data.get("fields", [])
-    ]
-    network = data.get("network") or {}
-    inflight = Counter((x.get("host"), x.get("path"), x.get("completion")) for x in network.get("inflight", []))
-    out = {
-        "mode": data.get("mode"),
-        "url": data.get("url"),
-        "signals": data.get("signals"),
-        "frames": data.get("frames"),
-        "editors": data.get("editors"),
-        "fields": fields,
-        "controls": controls[:60],
-        "network_completed_count": len(network.get("completed", [])),
-        "network_completed": network.get("completed", [])[:80],
-        "network_inflight_summary": [{"host": k[0], "path": k[1], "completion": k[2], "count": v} for k, v in inflight.items()],
-    }
-    print("SAVED_DIAGNOSTIC " + json.dumps(out, ensure_ascii=False), flush=True)
 
 
 def inspect_page_domains(config):
@@ -158,16 +120,14 @@ def request_status(page):
                 "completion": "completion" in urlsplit(packet.url).path}
                for packet in list(page.listen._request_ids.values())]
     results = []
-    for packet in page.listen.steps(count=5000, timeout=1):
+    for packet in page.listen.steps(count=500, timeout=1):
         response = packet._raw_response or {}
-        method = (packet._raw_request or {}).get("method")
-        body = None if packet.is_failed else (packet.response.body if method == "POST" else None)
+        body = None if packet.is_failed else packet.response.body
         code = next((body[key] for key in ("code", "status_code", "statusCode", "error_code")
                      if isinstance(body.get(key), int)), None) if isinstance(body, dict) else None
         stream = str(body) if "completion" in urlsplit(packet.url).path else ""
         stream_codes = sorted({int(match) for match in re.findall(r'"(?:error_code|status_code|code)"\s*:\s*(\d+)', stream)})
         results.append({"host": urlsplit(packet.url).hostname, "path": urlsplit(packet.url).path,
-                        "method": method,
                         "network_failed": packet.is_failed,
                         "http_status": response.get("status"), "code": code,
                         "stream_codes": stream_codes,
@@ -212,34 +172,17 @@ def safe_failure_summary(page, page_state, network, config, word, error, last_di
     """)
     completed = [
         {k: item[k] for k in (
-            "host", "path", "method", "network_failed", "http_status", "code", "stream_codes",
+            "host", "path", "network_failed", "http_status", "code", "stream_codes",
             "stream_error", "rate_limited", "error_710022004", "semantic_verification",
             "error", "in_target_set", "send_gate",
         ) if item.get(k) not in (None, False, [])}
         for item in network.get("completed", [])
-        if any(token in (item.get("path") or "") for token in ("completion", "send", "verify", "captcha", "risk", "chat", "im", "ws", "frontier", "uplink"))
+        if any(token in (item.get("path") or "") for token in ("completion", "send", "verify", "captcha", "risk", "chat", "im"))
         or item.get("network_failed")
         or (item.get("http_status") or 200) >= 400
         or item.get("stream_error")
-        or (item.get("host") and item.get("in_target_set") is False and not item.get("cached"))
     ]
-    hosts = {}
-    for item in network.get("completed", []):
-        host = item.get("host")
-        if not host:
-            continue
-        status = item.get("error") if item.get("network_failed") else f"{item.get('http_status')}:in_set={item.get('in_target_set')}"
-        hosts.setdefault(host, set()).add(status)
-    from collections import Counter
     inflight = Counter((x.get("host"), x.get("path"), x.get("completion")) for x in network.get("inflight", []))
-    dns_direct, dns_tun = parse_dnsmasq_queries()
-    try:
-        targets_info = [
-            {"type": t.get("type"), "url": (t.get("url") or "").split("?")[0]}
-            for t in (page.run_cdp("Target.getTargets").get("targetInfos") or [])
-        ]
-    except Exception:
-        targets_info = []
     return {
         "error_type": type(error).__name__,
         "error_msg": str(error),
@@ -249,43 +192,15 @@ def safe_failure_summary(page, page_state, network, config, word, error, last_di
         "generating": bool(config.get("generating") and page.ele(config["generating"], timeout=0)),
         "answer_count": len(answers),
         "last_answer_len": len(last_text),
-        "last_answer_is_prompt": last_text.startswith("请为英语单词 "),
-        "last_answer_has_json_brace": "{" in last_text and "}" in last_text,
         "parse_error": parse_error,
         "editor_lengths": [e.get("textLength") for e in page_state.get("editors", []) if e.get("visible")],
         "textareas": textareas,
         "last_diag": last_diag or {},
         "signals": {term: term in body for term in terms if term in body},
         "frames": [frame.get("src") for frame in page_state.get("frames", []) if frame.get("displayed")],
-        "cdp_targets": targets_info,
-        "dns_direct": dns_direct,
-        "dns_tun": dns_tun,
-        "hosts": {h: sorted(s) for h, s in sorted(hosts.items())},
-        "network_completed": completed[-60:],
+        "network_completed": completed[-40:],
         "network_inflight": [{"host": k[0], "path": k[1], "completion": k[2], "count": v} for k, v in inflight.items()],
     }
-
-
-def parse_dnsmasq_queries():
-    log_path = Path(".session/network/dnsmasq.log")
-    try:
-        result = subprocess.run(["sudo", "cat", str(log_path)], capture_output=True, text=True, timeout=10)
-        if result.returncode != 0:
-            return [], []
-        content = result.stdout
-    except Exception:
-        return [], []
-    direct, tun = set(), set()
-    for line in content.splitlines():
-        match = re.search(r"forwarded (\S+) to (\S+)", line)
-        if not match:
-            continue
-        domain, upstream = match.group(1), match.group(2)
-        if upstream in ("114.114.114.114", "223.5.5.5"):
-            tun.add(domain)
-        else:
-            direct.add(domain)
-    return sorted(direct), sorted(tun)
 
 
 def status_fields(value):

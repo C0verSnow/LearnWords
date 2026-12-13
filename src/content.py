@@ -25,11 +25,7 @@ def prompt(word):
 
 
 def parse_content(text, word):
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        raise ValueError("豆包回答不是完整 JSON") from None
+    data = _decode_json_object(text)
     if not isinstance(data, dict) or data.get("Word") != word:
         raise ValueError("豆包回答的单词不匹配")
     if any(not isinstance(data.get(key), str) or not data[key].strip() for key in REQUIRED_FIELDS):
@@ -44,3 +40,20 @@ def parse_content(text, word):
         else:
             raise ValueError(f"豆包回答的 {key} 字段必须是字符串")
     return parsed
+
+
+def _decode_json_object(text):
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
+    candidates = [cleaned]
+    fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", text, re.DOTALL)
+    if fenced:
+        candidates.append(fenced.group(1))
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if 0 <= start < end:
+        candidates.append(cleaned[start:end + 1])
+    for candidate in candidates:
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+    raise ValueError("豆包回答不是完整 JSON")

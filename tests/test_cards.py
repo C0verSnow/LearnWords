@@ -32,6 +32,7 @@ class CardTests(unittest.TestCase):
     def test_content_rejects_missing_empty_and_wrong_word(self):
         data = {"Word": "context", **dict.fromkeys(FIELDS, "说明")}
         self.assertEqual(parse_content("```json\n" + json.dumps(data) + "\n```", "context"), data)
+        self.assertEqual(parse_content("好的，以下是 JSON：\n" + json.dumps(data) + "\n希望有帮助。", "context"), data)
         legacy = {"Word": "context", **dict.fromkeys(REQUIRED_FIELDS, "说明")}
         expected_empty = {**legacy, **dict.fromkeys(OPTIONAL_FIELDS, "")}
         self.assertEqual(parse_content(json.dumps(legacy), "context"), expected_empty)
