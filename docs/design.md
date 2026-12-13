@@ -236,3 +236,4 @@ LearnWords 沿用 DrissionPage，在原规则后按顺序检查五组备用候�
   1. `config.yaml` 将 `authenticated` 更新为 `css:[data-testid="chat_header_avatar_button"]`，兼容豆包新旧侧边栏布局（未登录页面实测 0 命中，登录页面稳定命中）。
   2. `src/session.py` 为 `save_profile` 增加可选 `profile_dir`、`ini_path`、`encrypted_copy` 参数并新增 `check_profile_storage`，保持原有 tar.gz + AES-256-GCM + `PROFILE_AAD` 归档结构与排除规则完全不变。
   3. 新增 `docker-compose.login.yml`、`scripts/docker-login.sh`、`scripts/docker_login.py`、`scripts/docker_session.py`、`scripts/docker-entrypoint.sh`，并补齐 `tests/test_docker_login.py` 远端回归测试。
+- **远端验收**：[Probe 49077156541](https://github.com/C0verSnow/LearnWords/actions/runs/49077156541) 在全新 Ubuntu 24.04 Runner 解密 Docker 收集的档案并确认登录，40.4 秒完成 `approach` 真实查询并刷新加密归档（1,853,865 字节）；[Tests 49077156024](https://github.com/C0verSnow/LearnWords/actions/runs/49077156024) 全部 31 项测试通过。未执行本地编译或本地测试。
