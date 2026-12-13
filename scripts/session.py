@@ -48,7 +48,7 @@ def main():
             print("ini 和完整用户目录已加密保存至私有 Supabase。")
         else:
             started = time.monotonic()
-            browser.page.listen.start(("doubao.com", "bytedance.com", "zijieapi.com"), method="POST")
+            browser.page.listen.start(True)
             browser.restore()
             print("Doubao login restore confirmed.", flush=True)
             browser.generate("approach")
@@ -157,14 +157,16 @@ def request_status(page):
                 "completion": "completion" in urlsplit(packet.url).path}
                for packet in list(page.listen._request_ids.values())]
     results = []
-    for packet in page.listen.steps(count=200, timeout=1):
+    for packet in page.listen.steps(count=5000, timeout=1):
         response = packet._raw_response or {}
-        body = None if packet.is_failed else packet.response.body
+        method = (packet._raw_request or {}).get("method")
+        body = None if packet.is_failed else (packet.response.body if method == "POST" else None)
         code = next((body[key] for key in ("code", "status_code", "statusCode", "error_code")
                      if isinstance(body.get(key), int)), None) if isinstance(body, dict) else None
         stream = str(body) if "completion" in urlsplit(packet.url).path else ""
         stream_codes = sorted({int(match) for match in re.findall(r'"(?:error_code|status_code|code)"\s*:\s*(\d+)', stream)})
         results.append({"host": urlsplit(packet.url).hostname, "path": urlsplit(packet.url).path,
+                        "method": method,
                         "network_failed": packet.is_failed,
                         "http_status": response.get("status"), "code": code,
                         "stream_codes": stream_codes,
@@ -209,16 +211,24 @@ def safe_failure_summary(page, page_state, network, config, word, error, last_di
     """)
     completed = [
         {k: item[k] for k in (
-            "host", "path", "network_failed", "http_status", "code", "stream_codes",
+            "host", "path", "method", "network_failed", "http_status", "code", "stream_codes",
             "stream_error", "rate_limited", "error_710022004", "semantic_verification",
             "error", "in_target_set", "send_gate",
         ) if item.get(k) not in (None, False, [])}
         for item in network.get("completed", [])
-        if any(token in (item.get("path") or "") for token in ("completion", "send", "verify", "captcha", "risk", "chat", "im"))
+        if any(token in (item.get("path") or "") for token in ("completion", "send", "verify", "captcha", "risk", "chat", "im", "ws", "frontier", "uplink"))
         or item.get("network_failed")
         or (item.get("http_status") or 200) >= 400
         or item.get("stream_error")
+        or (item.get("host") and item.get("in_target_set") is False and not item.get("cached"))
     ]
+    hosts = {}
+    for item in network.get("completed", []):
+        host = item.get("host")
+        if not host:
+            continue
+        status = item.get("error") if item.get("network_failed") else f"{item.get('http_status')}:in_set={item.get('in_target_set')}"
+        hosts.setdefault(host, set()).add(status)
     from collections import Counter
     inflight = Counter((x.get("host"), x.get("path"), x.get("completion")) for x in network.get("inflight", []))
     return {
@@ -236,7 +246,8 @@ def safe_failure_summary(page, page_state, network, config, word, error, last_di
         "last_diag": last_diag or {},
         "signals": {term: term in body for term in terms if term in body},
         "frames": [frame.get("src") for frame in page_state.get("frames", []) if frame.get("displayed")],
-        "network_completed": completed,
+        "hosts": {h: sorted(s) for h, s in sorted(hosts.items())},
+        "network_completed": completed[-60:],
         "network_inflight": [{"host": k[0], "path": k[1], "completion": k[2], "count": v} for k, v in inflight.items()],
     }
 
